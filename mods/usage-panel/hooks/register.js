@@ -29,6 +29,7 @@ const FEED_MS = 30000 // keeps the headless panel alive; it stops after 90s with
 const STALE_S = 180 // older than this, the feed has stopped
 const LIMITS_MS = 15000 // the plan's limits: Burst keeps only its last 20 replies
 const EXTRA_MS = 60000 // Burst's slower figures
+const LOCKS_MS = 5000 // rlock's holder and queue: a job starts or finishes without warning
 const LIMITS_KEY = 'limits'
 // The context without Claude Burst, as a share of the model's window: green
 // under 40%, amber to 70%, red beyond (400k and 700k of a 1M window). Every
@@ -47,8 +48,9 @@ const LAYOUT_KEY = 'layout'
 // licence, Burst's standing problems, its dashboard button) is third, under
 // the turn table: a problem there must not sit below a screen of charts.
 // Plan Utilisation is next: how close the plan's limits are. Then, with
-// Claude Burst, what its pauseless compaction has saved.
-export const SECTIONS = ['session', 'turns', 'mac', 'plan', 'savings', 'today', 'sessions', 'days', 'projects']
+// Claude Burst, what its pauseless compaction has saved. The rlock queue is
+// last: it is about the machine, not this session.
+export const SECTIONS = ['session', 'turns', 'mac', 'plan', 'savings', 'today', 'sessions', 'days', 'projects', 'rlock']
 
 let sid = ''
 let home = ''
@@ -74,6 +76,7 @@ let burst = null // { down, mod }: Burst's /api/mod answer; null without Burst
 let burstRaw = ''
 let limits = null // [{ key, util, reset }]: the plan's limits, as Anthropic last reported them
 let extra = null // { saved, secondary, warn, comp, auto }: Burst's slower figures, the percent of its limit it warns at, and this folder's compaction limit
+let locks = null // [{ resource, holder, queue }]: rlock status -json; null when rlock is not installed
 const warned = {} // limit window and reset time -> the level already toasted
 
 // A stored layout made whole: unknown names dropped, sections added since
@@ -131,6 +134,8 @@ export function register(on) {
     $.clock.every(FEED_MS, async () => { await feed($) })
     $.clock.every(LIMITS_MS, async () => { if (await readLimits($)) $.ui.invalidate('ui.render') })
     $.clock.every(EXTRA_MS, async () => { if (await readExtras($)) $.ui.invalidate('ui.render') })
+    await readLocks($)
+    $.clock.every(LOCKS_MS, async () => { if (await readLocks($)) $.ui.invalidate('ui.render') })
     $.clock.every(READ_MS, async () => {
       const id = await $.session.id()
       if (id && id !== sid) {
@@ -291,7 +296,7 @@ export function register(on) {
     }
     // Beside Uncompacted Size while a compaction runs, and only then.
     const busy = compacting ? Text({ color: 'yellow', bold: true, children: [COMPACTING] }) : null
-    const rows = panel(Box, Text, data, width, now, feedError, layout, extras, burst, limits, extra, busy)
+    const rows = panel(Box, Text, data, width, now, feedError, layout, extras, burst, limits, extra, busy, locks)
     // At the top right, where a close mark is looked for. The button above
     // the prompt brings the sidebar back.
     const top = Box({ flexDirection: 'row', justifyContent: 'flex-end', children: [Button({ key: 'usage-hide', label: 'Hide', role: 'dismiss', onPress: () => hidePane($) })] })
@@ -379,6 +384,40 @@ async function readBackground($) {
   if (bg === paneBg) return false
   paneBg = bg
   return true
+}
+
+// rlock's resources as `rlock status -json` prints them: [] or null for
+// anything else, so a changed format hides the section, not the sidebar.
+export function locksOf(json) {
+  let rows
+  try { rows = JSON.parse(json) } catch (err) { return null }
+  if (!Array.isArray(rows)) return null
+  const job = (j) => ({
+    project: String((j && j.project) || '?'),
+    command: String((j && j.command) || '').replace(/\s+/g, ' ').trim(),
+    since: j && j.since ? Date.parse(j.since) / 1000 : NaN,
+  })
+  return rows.filter((r) => r && typeof r.resource === 'string').map((r) => ({
+    resource: r.resource,
+    holder: r.holder ? job(r.holder) : null,
+    queue: Array.isArray(r.queue) ? r.queue.map(job) : [],
+  }))
+}
+
+// True when what the section draws changed. A held or queued job's time
+// moves on its own, so while any is there it is redrawn every reading.
+async function readLocks($) {
+  if (!home) return false
+  const before = JSON.stringify(locks)
+  let next = null
+  try {
+    const r = await $.process.run([home + '/.local/bin/rlock', 'status', '-json'])
+    if (r.exitCode === 0) next = locksOf(r.stdout)
+  } catch (err) {
+    next = null
+  }
+  locks = next
+  return JSON.stringify(locks) !== before || (locks || []).some((l) => l.holder || l.queue.length > 0)
 }
 
 // Burst's own account of this session, from its dashboard. True when what
@@ -686,7 +725,7 @@ const TIER = { green: 'green', yellow: 'yellow', red: 'red', purple: 'magenta', 
 const ACCENT = 'cyan'
 const BLOCKS = ' ▁▂▃▄▅▆▇█'
 
-export function panel(Box, Text, d, width, now, feedError, layout, extras = [], burst = null, limits = null, extra = null, busy = null) {
+export function panel(Box, Text, d, width, now, feedError, layout, extras = [], burst = null, limits = null, extra = null, busy = null, locks = null) {
   const T = (children, props = {}) => Text({ ...props, children: Array.isArray(children) ? children : [children] })
   const rows = []
   if (!d) {
@@ -742,6 +781,7 @@ export function panel(Box, Text, d, width, now, feedError, layout, extras = [], 
     sessions: () => topSection(Box, T, d, IW),
     days: () => daysSection(Box, T, d, IW),
     projects: () => [...projectsSection(Box, T, d, IW), ...notes('general')],
+    rlock: () => locksSection(Box, T, locks, IW, now),
   }
   const lay = layoutOf(layout)
   for (const id of lay.order) {
@@ -1446,6 +1486,32 @@ function daysSection(Box, T, d, W) {
       ],
     }))
   }
+  return out
+}
+
+// ---- rlock: who holds each shared lock, and what waits for it
+
+function waited(s) {
+  if (!(s >= 0)) return '--'
+  return s < 60 ? Math.floor(s) + 's' : s < 3600 ? Math.floor(s / 60) + 'm' + String(Math.floor(s % 60)).padStart(2, '0') + 's' : Math.floor(s / 3600) + 'h' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm'
+}
+
+function locksSection(Box, T, locks, W, now) {
+  if (!locks || locks.length === 0) return []
+  const busy = locks.filter((l) => l.holder || l.queue.length > 0)
+  const waiting = locks.reduce((n, l) => n + l.queue.length, 0)
+  const out = [heading(T, 'rlock', waiting > 0 ? waiting + ' queued' : busy.length > 0 ? 'nothing queued' : 'all free')]
+  for (const l of busy) {
+    out.push(Box({ flexDirection: 'row', marginTop: out.length > 1 ? 1 : 0, children: [T([T(l.resource, { bold: true }), T('  ' + (l.queue.length > 0 ? l.queue.length + ' waiting' : 'no queue'), { dimColor: true })], { wrap: 'truncate-end' })] }))
+    if (l.holder) {
+      out.push(T([T('▶ ', { color: 'green' }), T(l.holder.project, { bold: true }), T('  ' + waited(now - l.holder.since), { dimColor: true }), T('  ' + l.holder.command, { dimColor: true })], { wrap: 'truncate-end' }))
+    }
+    l.queue.forEach((j, i) => {
+      out.push(T([T('#' + (i + 1) + ' ', { color: 'yellow' }), T(j.project), T('  ' + waited(now - j.since), { color: 'yellow' }), T('  ' + j.command, { dimColor: true })], { wrap: 'truncate-end' }))
+    })
+  }
+  const free = locks.filter((l) => !l.holder && l.queue.length === 0).map((l) => l.resource)
+  if (free.length > 0 && busy.length > 0) out.push(T('free: ' + free.join(', '), { dimColor: true, wrap: 'truncate-end' }))
   return out
 }
 

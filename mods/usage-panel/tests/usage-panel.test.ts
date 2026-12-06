@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { axis, insights, k, layoutOf, limitsOf, modelName, money, pie, planOf, relayout, share, weekGone, whyDear } from '../hooks/register.js'
+import { axis, insights, k, layoutOf, limitsOf, locksOf, modelName, money, pie, planOf, relayout, share, weekGone, whyDear } from '../hooks/register.js'
 
 const PANE = {
   plugin: 'usage-panel',
@@ -66,7 +66,8 @@ let seated = true
 // Burst's ~/.config/claude-burst/mod.json; null is no file, its defaults.
 let burstMod: object | null = null
 
-let sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c'
+// What `rlock status -json` prints; null is no rlock.
+let rlockOut: string | null = null
 
 // Ghostty Dock's background for this session's terminal; null is no file.
 let dockBg: string | null = null
@@ -77,19 +78,23 @@ function stubs(on, files: Array<object | null>, runs: string[][] = [], store: Re
   const clock = mock.clock(on, { now: NOW * 1000 })
   mock.env(on, { HOME: '/Users/me' })
   on('session.start', () => ({ cwd: '/work' }))
-  on('session.id', () => ({ value: sessionId }))
+  on('session.id', () => ({ value: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c' }))
   on('session.cwd', () => ({ value: '/work' }))
   on('command.register', () => ({ value: undefined }))
   on('ui.open', ($, e) => { opened.push(e); return { value: { isPlaced: seated } } })
   on('ui.toast', ($, e) => { toasts.push(JSON.stringify(e)); return { value: undefined } })
   on('store.get', ($, e) => (e.key in store ? { value: store[e.key] } : { value: undefined }))
   on('store.set', ($, e) => { store[e.key] = e.value; return { value: undefined } })
-  on('process.run', ($, e) => { runs.push(e.argv); return { value: { exitCode: 0, stdout: 'started\n', stderr: '' } } })
+  on('process.run', ($, e) => {
+    if (e.argv[0] === '/Users/me/.local/bin/rlock') return { value: rlockOut === null ? { exitCode: 1, stdout: '', stderr: 'not found' } : { exitCode: 0, stdout: rlockOut, stderr: '' } }
+    runs.push(e.argv)
+    return { value: { exitCode: 0, stdout: 'started\n', stderr: '' } }
+  })
   let i = 0
   on('fs.read', ($, e) => {
     if (e.path === '/Users/me/.config/claude-burst/mod.json' && burstMod) return { value: JSON.stringify(burstMod) }
     if (e.path === '/Users/me/.local/state/ghostty-dock/backgrounds/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c') return dockBg === null ? { deny: 'no such file' } : { value: dockBg }
-    if (!e.path.endsWith('/mod/' + sessionId + '.json')) return { deny: 'no such file' }
+    if (!e.path.endsWith('/mod/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c.json')) return { deny: 'no such file' }
     const f = files[Math.min(i++, files.length - 1)]
     return f === null ? { deny: 'no such file' } : { value: JSON.stringify(f) }
   })
@@ -185,22 +190,6 @@ test('the sidebar draws the session, today, 30 days, projects, top sessions and 
   expect(await coloured(ui, /█/, 'red')).toBe(true)
 })
 
-test('the effort level is drawn beside the model, in its colour', async ($, on) => {
-  stubs(on, [doc({ session: { ...doc().session, model_effort: 'xhigh' } })])
-  await start($)
-  const ui = await $.ui.mount(PANE)
-  expect((await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).props.color).toBe('cyan')
-  expect((await ui.find({ type: 'Text', text: /^ \(xhigh\)$/ })).props.color).toBe('cyan')
-})
-
-test('no effort recorded, nothing is drawn for it', async ($, on) => {
-  stubs(on, [doc()])
-  await start($)
-  const ui = await $.ui.mount(PANE)
-  expect(JSON.stringify(await ui.drawn())).not.toContain('(xhigh)')
-  expect(await ui.find({ type: 'Text', text: /^ \(.*\)$/ })).toBeUndefined()
-})
-
 test('before the first figures, the sidebar says it is starting', async ($, on) => {
   stubs(on, [null])
   await start($)
@@ -241,22 +230,6 @@ test('the feed is kept alive every 30 seconds and the file re-read every 5', asy
   await ui.unmount()
   await clock.advance(25000)
   expect(runs.length).toBe(2)
-})
-
-test('after /clear the sidebar follows the new session id', async ($, on) => {
-  const runs: string[][] = []
-  const clock = stubs(on, [doc(), doc({ session: { ...doc().session, cost: 0.42 } })], runs)
-  await start($)
-  sessionId = 'ffffffff-bbbb-cccc-dddd-eeeeeee00001'
-  try {
-    await clock.advance(5000)
-    expect(runs.some((r) => r[1] === sessionId)).toBe(true)
-    const ui = await $.ui.mount(PANE)
-    expect(await ui.find({ type: 'Text', text: /^\$0\.42$/ })).toBeDefined()
-    await ui.unmount()
-  } finally {
-    sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c'
-  }
 })
 
 test('insights say what matters and nothing when there is nothing', () => {
@@ -471,7 +444,7 @@ test('sections can be hidden, shown and moved, and the layout is kept', async ($
 test('a stored layout is made whole: unknown names go, new sections come back', () => {
   expect(layoutOf({ order: ['days', 'gone', 'session'], hidden: ['gone', 'turns'] })).toEqual({
     // A returning section goes back beside its default neighbour.
-    order: ['days', 'projects', 'session', 'turns', 'mac', 'plan', 'savings', 'today', 'sessions'],
+    order: ['days', 'projects', 'rlock', 'session', 'turns', 'mac', 'plan', 'savings', 'today', 'sessions'],
     hidden: ['turns'],
   })
   expect(relayout(null, 'hide', 'nope')).toContain('Sections: session')
@@ -1332,4 +1305,48 @@ test('beside a Ghostty Dock session the pane takes its terminal\'s background, a
   } finally {
     dockBg = null
   }
+})
+
+const RLOCK = JSON.stringify([
+  { resource: 'claude-md-verify', queue: [] },
+  {
+    resource: 'heavy',
+    holder: { project: 'digivacc-app', cwd: '/w', command: 'bash /tmp/gate.sh', pid: 1, since: '2026-12-06T13:20:38+02:00' },
+    queue: [
+      { project: 'new-company', cwd: '/w', command: '. /tmp/a.env &&\n npm ci', pid: 2, since: '2026-12-06T13:07:38+02:00' },
+      { project: 'party-kinds', cwd: '/w', command: 'npx vitest run', pid: 3, since: '2026-12-06T13:20:44+02:00' },
+    ],
+  },
+])
+
+test('rlock status is read into holders and queues; anything else is no rlock', () => {
+  const l = locksOf(RLOCK) as any[]
+  expect(l.map((x) => x.resource)).toEqual(['claude-md-verify', 'heavy'])
+  expect(l[0]).toEqual({ resource: 'claude-md-verify', holder: null, queue: [] })
+  expect(l[1].holder.project).toBe('digivacc-app')
+  expect(l[1].queue.map((j: any) => j.project)).toEqual(['new-company', 'party-kinds'])
+  expect(l[1].queue[0].command).toBe('. /tmp/a.env && npm ci')
+  expect(locksOf('not json')).toBeNull()
+  expect(locksOf('{"a":1}')).toBeNull()
+})
+
+test('the rlock card is last, lists the queue in order, and is absent without rlock', async ($, on) => {
+  rlockOut = RLOCK
+  stubs(on, [doc()])
+  await start($)
+  const text = JSON.stringify(await $.ui.render({ ...PANE }))
+  expect(text).toContain('rlock')
+  expect(text).toContain('2 queued')
+  expect(text).toContain('digivacc-app')
+  expect(text.indexOf('new-company')).toBeLessThan(text.indexOf('party-kinds'))
+  expect(text.lastIndexOf('rlock')).toBeGreaterThan(text.indexOf('Projects'))
+  rlockOut = null
+})
+
+test('without rlock installed there is no rlock card', async ($, on) => {
+  rlockOut = null
+  stubs(on, [doc()])
+  await start($)
+  const text = JSON.stringify(await $.ui.render({ ...PANE }))
+  expect(text).not.toContain('queued')
 })

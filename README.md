@@ -69,7 +69,7 @@ Full write-up and motivation: **[AI coding costs are guesswork without this: ins
 
 A mod is a Claude Code plugin that draws inside the session. On a Claude Code that loads mods, setup installs the **usage-panel mod** (`mods/usage-panel`), and every new session opens the panel as a sidebar docked to the right of the transcript. Nothing is typed into your terminal, no Accessibility permission is needed and it works in any terminal: Claude Code draws it. Before the mod, the panel was a Ghostty split that a launcher opened by typing keystrokes; that split is still here for older versions (see [The panel](#the-panel)).
 
-Each section is its own card, most specific first: this session, its turns, this Mac, Plan Utilisation, Pauseless Compaction (with Claude Burst), today across your sessions, sessions today, the last 30 days, your projects. The sidebar scrolls, so the lower cards are a scroll away, and each can be hidden or moved. [Reading the sidebar](#reading-the-sidebar) goes through every card.
+Each section is its own card, most specific first: this session, its turns, this Mac, Plan Utilisation, Pauseless Compaction (with Claude Burst), today across your sessions, sessions today, the last 30 days, your projects, and last the rlock queue (who holds each lock and what waits for it; only where `rlock` is installed). The sidebar scrolls, so the lower cards are a scroll away, and each can be hidden or moved. [Reading the sidebar](#reading-the-sidebar) goes through every card.
 
 | Command | |
 |---|---|
@@ -78,7 +78,7 @@ Each section is its own card, most specific first: this session, its turns, this
 | `/usage-panel` | Open the sidebar (or focus it). Esc puts you back in the prompt. |
 | `/usage-panel unpin` | Stop it opening by itself in new sessions. |
 | `/usage-panel pin` | Open it in every new session again (the default). |
-| `/usage-panel hide <section>` / `show <section>` | Hide a section, or bring it back. Sections: `session`, `turns`, `mac`, `plan`, `savings`, `today`, `sessions`, `days`, `projects`. |
+| `/usage-panel hide <section>` / `show <section>` | Hide a section, or bring it back. Sections: `session`, `turns`, `mac`, `plan`, `savings`, `today`, `sessions`, `days`, `projects`, `rlock`. |
 | `/usage-panel up` / `down` / `top` / `bottom <section>` | Move a section. The layout is kept for every new session. |
 | `/usage-panel sections` / `reset` | Show the current order (hidden ones in brackets), or go back to the default. |
 | `v` (in the sidebar) | With Claude Burst installed: open its dashboard, or its support console when the dashboard is down. The same button is in the This Mac card to click. |
@@ -92,7 +92,7 @@ The sidebar has a **Hide** button at its top right, which does what `/hide-cost-
 
 <sub>Illustration: Claude Code draws the band, the prompt and the line under it; this is a copy of how they look.</sub>
 
-The numbers are the panel's own, not a second implementation: for each session the mod starts `ccusage-panel.sh` without a terminal (`PANEL_HEADLESS=1`, via `~/.local/bin/ccusage-panel-mod-start`), and it runs its usual two refresh tiers and writes what it would have drawn, as numbers, to `~/.cache/ccusage-panel-cache/mod/<session id>.json`. The mod reads that file every 5 seconds. When the session ends the mod stops saying it is there, and the headless panel exits by itself 90 seconds later. The floating alerts over Ghostty still come from it.
+The numbers are the panel's own, not a second implementation: for each session the mod starts `ccusage-panel.sh` without a terminal (`PANEL_HEADLESS=1`, via `~/.local/bin/ccusage-panel-mod-start`), and it runs its usual two refresh tiers and writes what it would have drawn, as numbers, to `~/.cache/ccusage-panel-cache/mod/<session id>.json`. The mod reads that file every 5 seconds. When the session ends the mod stops saying it is there, and the headless panel exits by itself 90 seconds later. The floating alerts over Ghostty still come from it. Only a session in a terminal gets one: for a Claude Desktop session (or an SDK or local-agent one, any entrypoint other than `cli`), `ccusage-panel-mod-start` prints `skipped: Claude Desktop session, no terminal` and starts nothing.
 
 While the mod is installed the Ghostty split below stands aside. Set `CLAUDE_PANEL_SPLIT=true` in the options file to have the split as well, or `CLAUDE_PANEL_MOD=no bash claude-panel-setup.sh` to install without the mod.
 
@@ -506,8 +506,9 @@ own rate** so you can always see how old the number under it can be:
 
 The split exists because the two tiers cost wildly different amounts. The
 per-turn table reads one transcript file and is cached on that file's own
-mtime+size, so an idle pane re-renders it for free, it can afford to be
-near-live. Everything else is built from `ccusage` reports, and every
+mtime+size, so an idle pane re-renders it for free, and a busy one reads
+only the lines appended since its last read (its state is kept in
+`inc-*.json` in the cache directory), so it can afford to be near-live. Everything else is built from `ccusage` reports, and every
 `ccusage` invocation reparses the whole transcript corpus (hundreds of MB,
 ~0.3-1s of CPU each); at a single 10s tier an actively-used pane was paying
 several of those *every ten seconds*, which is what made the fans spin.
@@ -519,6 +520,97 @@ SLOW_REFRESH=3600 ~/.local/bin/ccusage-panel.sh 5 12
 # everything slow, for a background monitor
 SLOW_REFRESH=600 ~/.local/bin/ccusage-panel.sh 30 12
 ```
+
+A pane nobody is looking at slows its fast tier down. It is idle when it has
+not had focus for `PANEL_IDLE_AFTER` seconds (default 60; the terminal reports
+focus in and out) and Ghostty Dock does not list its session as on screen.
+Idle, `This Session` redraws every `PANEL_IDLE_REFRESH` seconds (default 60)
+and its header says `(refresh 1m)`, but every `refresh_seconds` the pane still
+checks, with a single `stat`, whether to draw at once: a turn landing (the
+transcript's mtime or size moving), focus coming back, a resize, its session
+coming on screen, or the slow tier falling due, which keeps its own rate. The
+floating alerts keep their usual cadence. Without focus reporting (the close
+button turned off) a pane is never idle.
+
+### One collector for every panel
+
+Most of what a panel works out each tick is the same in every panel: whether
+Burst's gateway answers, Burst's config and the Proxy State line, the 5h
+block's clock, which notices are new, which sessions are compacting, and on
+the slow tier every `ccusage` report, the 30-day baselines, week and month,
+and the day's top sessions and turns. `~/.local/bin/ccusage-panel-collector`
+works that out once a tick for all of them and writes it to
+`~/.cache/ccusage-panel-cache/collector/state.sh`; each panel reads that file
+with a builtin and keeps to itself only its own session: its transcript, turn
+table, alerts and files.
+
+- **Lifecycle.** The first panel that finds no fresh `state.sh` starts the
+  collector, detached. It holds `collector/lock` (one `mkdir`, so two panels
+  starting one at once leave one), re-execs when `ccusage-panel.sh` changes,
+  and exits a minute (`COLLECTOR_LINGER`) after the last panel listed in
+  `collector/panels/` has gone. One that dies is started again by the next
+  panel to find `state.sh` stale.
+- **Format.** Bash assignments printed with `%q`, between `# collector <seq>`
+  and `# end <seq>`, rewritten in place: a panel that reads it half-written
+  sees the two lines disagree and keeps what it had for a tick.
+- **Fallback.** A panel never depends on it. With no collector, a `state.sh`
+  older than three ticks (`COLLECTOR_STALE_SECS`), or `PANEL_COLLECTOR=0`, the
+  panel works every figure out itself, exactly as before: a dead collector
+  costs process starts, never a wrong or missing figure.
+
+### Live reports from a shadow corpus
+
+Every `ccusage` run reads every transcript, whatever the report and whatever
+`--since` says: 3.7GB in 975 files and about 2.4 CPU-s a run on 2026-11-20,
+which made it the biggest CPU user under the panels. The collector therefore
+keeps a copy, `~/.cache/ccusage-panel-cache/shadow/root/projects/`, with the
+same relative paths (subagents included) but only the lines whose
+`"timestamp"` is at or after local midnight yesterday, about 110MB. `daily`
+and `blocks --active` run against that with `CLAUDE_CONFIG_DIR` pointed at
+it, at about 0.17 CPU-s each.
+
+- **Incremental.** Each source file's inode, size, mtime, the offset of its
+  last complete line and the 64 bytes before that offset are kept in
+  `shadow/state.json`, so a slow tick reads only what was appended. A file
+  that shrank, is another inode or no longer has those 64 bytes is copied
+  again from the top. A line still being written waits for its newline. The
+  first run after local midnight drops the lines before the new start. A run
+  that dies half way leaves the state marked `building`, and the next one
+  starts from scratch.
+- **Daily.** Rows from the first day the shadow holds completely come from
+  the shadow; earlier rows come from one full `daily` run a day (refetched
+  when the local day changes, or after `SHADOW_HISTORY_MAX`, 6h). The merged
+  report has the full run's shape, totals included.
+- **Weekly and monthly** are summed from the merged daily rows (weeks start on
+  Sunday, ccusage's default) instead of being run at all. `session` still runs
+  on the whole corpus every 15 minutes: it needs every session's lifetime.
+- **The block.** A 5h block starts at the hour of the first entry after a gap
+  of more than 5h (or more than 5h after its own start), so the active block
+  depends on the chain of entries back to the last such gap. The shadow uses
+  its block only when it can see a gap of more than 5h after its start
+  (checked against every timestamp it has seen, kept per minute, which can
+  only make a gap look shorter); otherwise the block comes from the full
+  corpus.
+- **Shared answers.** The merged daily, weekly, monthly and the block are also
+  written to the panel's shared cache files, which is where the status line
+  reads Today and the block from.
+- **Fallback.** Only the collector reads or writes the shadow. A panel with no
+  collector, `PANEL_SHADOW=0`, a shadow being written by another process, or a
+  failed shadow run all mean the full `ccusage` run, as before. The last
+  result is in `shadow/status`, and `bash check-panel-status.sh` prints it.
+
+`tests/checks/BS_shadow_corpus.sh` and `BT_shadow_reports.sh` cover the copy
+(appends, partial lines, shrink, inode, rewrites, the roll), the block proof,
+the merge, the weekly and monthly sums and every fallback.
+
+The tick itself starts as few processes as it can: values are set with
+`printf -v` rather than captured with `$(...)`, files are read with `read`,
+and file stats use bash's own `stat` builtin where the running bash ships it
+(Homebrew's does), so a tick with nothing new starts no process at all. The
+panel on screen starts one a tick, the python that writes the mod's JSON.
+`tests/checks/BP_fork_budget.sh` counts what the kernel counts (every fork
+and spawn, through a small library loaded into each bash) and fails if that
+grows.
 
 Both tiers sit behind a corpus-change gate: if nothing has been written under
 `~/.claude/projects` since a cached answer was computed, that answer cannot

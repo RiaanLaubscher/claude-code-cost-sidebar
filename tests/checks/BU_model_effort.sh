@@ -1,5 +1,5 @@
-check_BM_model_effort() {
-  sandbox_new BM
+check_BU_model_effort() {
+  sandbox_new BU
   load_panel 10 12 ""
   local tp="$HOME/.claude/projects/test-project/bm.jsonl"
   printf '%s\n%s\n%s\n' \
