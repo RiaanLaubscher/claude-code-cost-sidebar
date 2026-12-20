@@ -15,9 +15,18 @@ check_BB_gateway_alerts() {
 #!/bin/bash
 echo "show \$2|\$3|\$5|\$6" >> "$log"
 trap 'echo killed >> "$log"; exit 0' TERM
-sleep 0.2
+for ((i=0; i<100; i++)); do
+  [ -f "$SBX/hold" ] || exit 0
+  sleep 0.05
+done
+exit 1
 STUB
   chmod +x "$HOME/.local/bin/claude-panel-overlay"
+  if ! ps -o stat= -p "$$" >/dev/null 2>&1; then
+    printf '%s\n' '#!/bin/bash' '[[ $1 == -o && $2 == stat= && $3 == -p ]] && kill -0 "$4" 2>/dev/null && echo S' > "$SBX/ps"
+    chmod +x "$SBX/ps"
+    local PATH="$SBX:$PATH"
+  fi
   PANEL_GHOSTTY_PID=0
   # Which app is in front: this panel's Ghostty (0) unless a step says not.
   BB_FRONT=0
@@ -35,15 +44,18 @@ STUB
     touch -t "$(date -v+${BB_BUMP}S +%Y%m%d%H%M.%S)" "$f"
   }
   BB_BUMP=0
-  # Waits for the notice on screen to go (sleep is slow here: 0.1 takes
-  # nearer 0.3, so fixed sleeps race).
-  bb_settle() { local i; for i in $(seq 1 40); do alert_alive || return 0; sleep 0.1; done; }
+  bb_settle() {
+    [ -n "$ALERT_PID" ] || return 0
+    wait "$ALERT_PID" || _fail "the notice exited cleanly" 0 "$?"
+  }
   write_notices \
     "{\"id\":\"1\",\"kind\":\"gateway\",\"severity\":\"info\",\"title\":\"Old news\",\"ts\":$((now - 300))}" \
     "{\"id\":\"2\",\"kind\":\"failover\",\"severity\":\"warn\",\"title\":\"Failed over to together\",\"detail\":\"until 10:00\",\"ts\":$now}" \
     "{\"id\":\"3\",\"kind\":\"gateway\",\"severity\":\"info\",\"title\":\"Gateway ready\",\"detail\":\"\",\"ts\":$now}"
+  touch "$SBX/hold"
   gateway_alerts_tick
   gateway_alerts_tick
+  rm -f "$SBX/hold"
   bb_settle
   assert_eq "the old event is not replayed; the first new one shows alone" \
     "show 15|Failed over to together|warn|until 10:00" "$(cat "$log")"
@@ -194,6 +206,5 @@ STUB
     "{\"id\":\"31\",\"kind\":\"network\",\"severity\":\"warn\",\"title\":\"After the mod went\",\"ts\":$(( $(panel_now) + 5 ))}"
   gateway_alerts_tick me; bb_settle
   assert_eq "the mod gone: only what came after is floated" "After the mod went" "$(cut -d'|' -f2 "$log" | paste -sd'|' -)"
-  pkill -f "$HOME/.local/bin/claude-panel-overlay" 2>/dev/null
   return 0
 }

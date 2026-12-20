@@ -59,17 +59,30 @@ check_BF_keep_awake() {
   # Typed sessions: the ~/.zshrc wrapper.
   command -v zsh >/dev/null 2>&1 || { assert_eq "zsh available" "skip" "skip"; return 0; }
   awk '/<<.ZSHRC_EOF/{on=1;next} /^ZSHRC_EOF$/{on=0} on' "$setup" > "$SBX/zblock"
-  printf '#!/bin/bash\necho "caffeinate $*" >> "%s"\nexec sleep 30\n' "$SBX/awake.log" > "$stub/caffeinate"
+  printf '#!/bin/bash\necho "$$" > "%s"\necho "caffeinate $*" >> "%s"\nexec sleep 30\n' "$SBX/awake.pid" "$SBX/awake.log" > "$stub/caffeinate"
   # The session outlasts caffeinate's start, as a real one does.
   printf '#!/bin/bash\necho "claude $*" >> "%s"\nsleep 0.5\nexit 7\n' "$SBX/awake.log" > "$stub/claude"
   typed() { # $@ = claude's arguments; prints the exit status, then what ran
     : > "$SBX/awake.log"
-    ( cd "$SBX" && PATH="$stub:$PATH" zsh -f -c 'source "$1" 2>/dev/null; shift; claude "$@"; print -r -- "rc=$?"; sleep 0.3' _ "$SBX/zblock" "$@" ) 2>&1
+    ( cd "$SBX" && PATH="$stub:$PATH" zsh -f +o bgnice -c 'source "$1" 2>/dev/null; shift; claude "$@"; print -r -- "rc=$?"' _ "$SBX/zblock" "$@" ) 2>&1
     sed 's/ -w [0-9]*$/ -w PID/' "$SBX/awake.log" | sort | tr '\n' ';'
   }
   printf 'CLAUDE_PANEL_CAFFEINATE=true\n' > "$f"
   assert_eq "a typed session is kept awake, and its exit status kept" "rc=7caffeinate -i -w PID;claude ;" "$(typed | tr -d '\n')"
-  assert_eq "nothing is left keeping the Mac awake afterwards" "0" "$(pgrep -f "$stub/caffeinate" | wc -l | tr -d ' ')"
+  local awake_pid="" attempt
+  if read -r awake_pid < "$SBX/awake.pid" && [[ $awake_pid =~ ^[1-9][0-9]*$ ]]; then
+    for ((attempt = 0; attempt < 20; attempt++)); do
+      kill -0 "$awake_pid" 2>/dev/null || break
+      sleep 0.05
+    done
+    if kill -0 "$awake_pid" 2>/dev/null; then
+      _fail "nothing is left keeping the Mac awake afterwards" "exited" "$awake_pid still running"
+    else
+      _pass
+    fi
+  else
+    _fail "caffeinate recorded its pid" "a process id" "$awake_pid"
+  fi
   printf 'CLAUDE_PANEL_CAFFEINATE=true\nCLAUDE_PANEL_KEEP_SCREEN_ON=true\n' > "$f"
   assert_contains "the screen option reaches a typed session" "caffeinate -di -w PID" "$(typed)"
   assert_not_contains "a one-shot -p is not kept awake" "caffeinate" "$(typed -p hello)"
