@@ -9,6 +9,16 @@
 # stopped covering anything reports "ok" forever and stops you looking.
 set -uo pipefail
 
+if (( BASH_VERSINFO[0] < 5 )); then
+  for shell in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    if [ -x "$shell" ] && "$shell" -c '(( BASH_VERSINFO[0] >= 5 ))'; then
+      exec "$shell" "$0" "$@"
+    fi
+  done
+  printf 'The panel tests require Bash 5 or later.\n' >&2
+  exit 2
+fi
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PANEL_SH="${PANEL_SH:-$HOME/.local/bin/ccusage-panel.sh}"
 
@@ -23,7 +33,7 @@ done
 # The stub goes first on PATH so no check can accidentally scan the real
 # 653MB corpus -- which would be slow, non-deterministic, and would make the
 # invocation counts meaningless.
-export PATH="$HERE/stub:$PATH"
+export PATH="$HERE/stub:$(dirname "$BASH"):$PATH"
 export TEST_TMP="${TMPDIR:-/tmp}/ccusage-panel-tests.$$"
 mkdir -p "$TEST_TMP"
 REAL_HOME="$HOME"
