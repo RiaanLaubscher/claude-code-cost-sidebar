@@ -25,6 +25,19 @@ main() {
   dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
   case "$target" in
+    codex)
+      node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) process.exit(1)' || {
+        echo "Codex panel requires Node.js 22.18 or newer." >&2
+        exit 1
+      }
+      local bin="$HOME/.local/bin/codex-panel"
+      mkdir -p "$HOME/.local/bin"
+      if [ ! -L "$bin" ] || [ "$(readlink "$bin")" != "$dir/codex/codex-panel" ]; then
+        ln -s "$dir/codex/codex-panel" "$bin"
+      fi
+      echo "Installed $bin. Run codex-panel to launch Codex with the sidebar."
+      return
+      ;;
     claude|all) ;;
     opencode)
       echo "The OpenCode panel now lives in its own repo:" >&2
@@ -33,7 +46,7 @@ main() {
       exit 1
       ;;
     *)
-      echo "usage: bash deploy.sh [claude]" >&2
+      echo "usage: bash deploy.sh [claude|codex|all]" >&2
       exit 1
       ;;
   esac
