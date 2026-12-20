@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -eu
+script="${BASH_SOURCE[0]}"
+if [ -L "$script" ]; then script="$(readlink "$script")"; fi
+dir="$(cd "$(dirname "$script")" && pwd)"
+case "${1:-}" in
+  --watch|--once|--help|-h) exec node "$dir/main.mjs" "$@" ;;
+  --) shift ;;
+esac
+command -v codex >/dev/null || { echo 'codex is missing from PATH' >&2; exit 1; }
+node "$dir/main.mjs" --split "$$" "$@"
+exec codex "$@"

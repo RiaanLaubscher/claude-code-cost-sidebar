@@ -1,6 +1,6 @@
 # Claude Code Cost Sidebar
 
-**A live cost and usage panel for Claude Code.**
+**A live cost and usage panel for Claude Code and [Codex CLI](#codex-cli).**
 
 > [!TIP]
 > ### ⚡ One-line setup: let Claude Code install it
@@ -62,6 +62,37 @@ This came out of a simple problem: AI coding agents burn tokens and money per tu
 The same panel for OpenCode lives in **[opencode-cost-usage-panel](https://github.com/andrewbakercloudscale/opencode-cost-usage-panel)**: the two were one repo until they were split apart, which is why the design notes here and there cross-reference each other.
 
 Full write-up and motivation: **[AI coding costs are guesswork without this: instrumenting OpenCode and Claude Code](https://andrewbaker.ninja/2026/08/22/ai-coding-costs-are-guesswork-without-this-instrumenting-opencode-and-claude-code/)**
+
+## Codex CLI
+
+Run this from the clone with Codex CLI and Node.js 22.18 or newer installed.
+
+```bash
+bash deploy.sh codex
+codex-panel
+```
+
+The installer links `~/.local/bin/codex-panel` to this checkout. Keep the checkout and add `~/.local/bin` to your PATH if needed. You can also run `./codex/codex-panel` directly. Your existing `codex` command, Claude installation and shell settings stay unchanged.
+
+In iTerm2 on macOS or inside tmux, `codex-panel` opens the sidebar on the right and runs Codex in your original pane. macOS may ask to allow automation of iTerm2. Pass your usual Codex arguments, for example `codex-panel -C ~/code/my-project` or `codex-panel resume <session-id>`. The sidebar exits when the CLI exits. In other terminals, or if automation is unavailable, split the terminal yourself and run `codex-panel --watch` in the second pane.
+
+| Command or key | Action |
+|---|---|
+| `codex-panel --watch [session-id]` | Follow an existing session. Defaults to the latest CLI session in this directory, then the latest CLI session anywhere. |
+| `codex-panel --once [session-id]` | Print a snapshot with no terminal controls. |
+| ↑ / ↓ or j / k | Scroll. Page Up, Page Down, g and G also work. |
+| [ / ] | Switch between CLI sessions. |
+| q | Close just the sidebar. |
+
+The launcher looks for a new CLI session in the starting directory and pins it. With concurrent launches in the same folder, a resume picker, or after switching threads inside Codex, check the five-character ID and switch with the bracket keys if needed. An explicit session ID selects that thread directly.
+
+The panel reads local JSONL files under `$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions` (default `~/.codex`). It refreshes every five seconds, reading appended records and keeping statistics in memory. A turn is one model reply, including intermediate replies during tool use. Today, project and model totals cover all recorded Codex sessions, including subagents, using local calendar days. The session card covers the selected thread. The panel makes no API calls.
+
+The cards use the same renderer as Claude Code. Codex supplies model, effort, context window, input, cached input, output, reasoning, compactions and plan windows. Reasoning is included in output. Plan utilisation and resets appear for the windows Codex reports. The five-hour block requires a five-hour reading. The prompt cache card estimates savings against uncached input. The machine card shows the CLI version and provider. If installed, rlock shows its queue.
+
+Dollar figures estimate equivalent [OpenAI Standard API prices](https://developers.openai.com/api/docs/pricing/) in USD, independent of subscription charges, gateway discounts and speed tiers. [The rate table](codex/usage.mjs) applies long-context rates above 272,000 input tokens for applicable models and estimates explicit cache writes at the 30-minute rate. Unknown models retain token counts, show a warning and contribute no dollars to aggregates.
+
+Run `node --test tests/codex.test.mjs` to check the Codex integration. Remove the launcher with `unlink ~/.local/bin/codex-panel` before deleting this checkout.
 
 ## What you get
 

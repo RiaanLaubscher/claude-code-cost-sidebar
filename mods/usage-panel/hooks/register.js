@@ -742,11 +742,13 @@ export function panel(Box, Text, d, width, now, feedError, layout, extras = [], 
   // Header
   rows.push(Box({
     flexDirection: 'row', justifyContent: 'space-between', children: [
-      T('◆ Usage', { bold: true, color: ACCENT }),
+      T(d.codex ? '◆ Codex · API estimates' : '◆ Usage', { bold: true, color: ACCENT }),
       T(stale ? 'stopped ' + ago(age) : 'live · ' + clock(d.at), { color: stale ? 'red' : undefined, dimColor: !stale }),
     ],
   }))
   if (feedError) rows.push(T(feedError, { color: 'red', wrap: 'wrap' }))
+
+  if (d.codex && d.codex.unpriced) rows.push(T('No price for ' + d.codex.unpriced + '. Totals exclude unpriced usage.', { color: 'yellow', wrap: 'wrap' }))
 
   // Most specific first: this session, then today across sessions, then the
   // last 30 days, then this Mac's set-up. Each block's insights sit under it.
@@ -769,6 +771,14 @@ export function panel(Box, Text, d, width, now, feedError, layout, extras = [], 
       return body.length > 0 ? [...body, ...notes('plan')] : []
     },
     savings: () => {
+      if (d.codex) {
+        const c = d.codex
+        return [
+          heading(T, 'Prompt cache', 'estimated savings'),
+          T([T(money(c.savedToday, 2), { color: 'green' }), ' today  ', T(money(c.saved, 2), { color: 'green' }), ' over 30 days']),
+          T(k(c.cached) + ' of ' + k(c.input) + ' input tokens cached over 30 days', { dimColor: true, wrap: 'wrap' }),
+        ]
+      }
       const out = []
       for (const part of [savingsSection(Box, T, IW, extra), strategiesSection(Box, T, IW, extra), overflowSection(Box, T, IW, extra)]) {
         if (part.length === 0) continue
@@ -845,8 +855,17 @@ function sessionSection(Box, T, d, W, burst, warnPct, busy) {
     T(s.cost == null ? '--' : money(s.cost, 2), { bold: true, color: TIER[s.tier] }),
     T(s.rate == null ? '' : '  ' + money(s.rate, 2) + '/hr', { color: TIER[s.rate_tier] }),
     T(n ? '  ' + n + (n === 1 ? ' turn' : ' turns') : '', { dimColor: true }),
-    s.avg_session > 0 && s.cost != null && s.cost >= s.avg_session * 0.5 ? T('  ' + ratio(s.cost / s.avg_session) + ' avg', { dimColor: true }) : '',
+    (!d.codex || W >= 66) && s.avg_session > 0 && s.cost != null && s.cost >= s.avg_session * 0.5 ? T('  ' + ratio(s.cost / s.avg_session) + ' avg', { dimColor: true }) : '',
   ], { wrap: 'truncate-end' }))
+
+  if (d.codex) {
+    const c = d.codex
+    if (s.lastModel && s.lastModel !== s.model) {
+      out.push(T([T('Last reply  ', { dimColor: true }), T(s.lastModel, { color: ACCENT })]))
+    }
+    out.push(T(k(c.sessionInput) + ' in · ' + k(c.sessionCached) + ' cached · ' + k(c.output) + ' out', { wrap: 'wrap' }))
+    out.push(T(k(c.reasoning) + ' reasoning · ' + c.compactions + (c.compactions === 1 ? ' compaction' : ' compactions'), { dimColor: true, wrap: 'wrap' }))
+  }
 
   // One context bar. With Claude Burst it is Burst's: what is really sent
   // (after Burst's own compaction, which Claude Code's figure does not know
@@ -875,8 +894,8 @@ function sessionSection(Box, T, d, W, burst, warnPct, busy) {
     // What the two ticks are, in this model's tokens.
     out.push(Box({
       flexDirection: 'row', flexWrap: 'wrap', columnGap: 2, children: [
-        T([T('│ ', { color: 'yellow' }), T('expensive from ' + k(s.win * CTX_AMBER), { dimColor: true })]),
-        T([T('│ ', { color: 'red' }), T('wasteful from ' + k(s.win * CTX_RED), { dimColor: true })]),
+        T([T('│ ', { color: 'yellow' }), T((d.codex ? '40% at ' : 'expensive from ') + k(s.win * CTX_AMBER), { dimColor: true })]),
+        T([T('│ ', { color: 'red' }), T((d.codex ? '70% at ' : 'wasteful from ') + k(s.win * CTX_RED), { dimColor: true })]),
       ],
     }))
     if (s.compacting) out.push(T('  ⟳ a summary is ready: the next prompt compacts', { color: 'cyan' }))
@@ -1103,7 +1122,7 @@ function planSection(Box, T, d, W, now, limits, extra) {
   const rows = (limits || []).filter((l) => l.reset > now)
   const hasBurst = !!(d.burst && d.burst.dashboard)
   if (rows.length === 0 && !plan) return []
-  const out = [heading(T, 'Plan Utilisation', plan ? plan.label : '')]
+  const out = [heading(T, 'Plan Utilisation', d.codex ? d.codex.plan : plan ? plan.label : '')]
   // Each limit, and under the weekly one how much of its week has gone.
   const shown = []
   for (const l of rows) {
@@ -1387,7 +1406,8 @@ function big(n) {
 function todaySection(Box, T, d, W, now) {
   const t = d.today || {}
   const b = d.block || {}
-  const out = [heading(T, 'Today', 'all sessions')]
+  const out = [heading(T, 'Today', d.codex ? 'all Codex sessions' : 'all sessions')]
+  if (d.codex) out.push(T(k(t.tokens) + ' tokens · ' + t.calls + ' API replies', { dimColor: true }))
   if (t.unpriced && !(t.cost > 0)) {
     out.push(T('? unpriced model today: ' + t.unpriced, { color: 'yellow', wrap: 'wrap' }))
   } else {
@@ -1579,11 +1599,15 @@ function topSection(Box, T, d, W) {
           T(cut(r.folder || '', Math.max(4, W - 33)), { dimColor: true }),
         ],
       }))
-      const why = whyDear(r)
+      const why = d.codex ? codexReason(r) : whyDear(r)
       if (why) out.push(T('       ↳ ' + why, { dimColor: true, wrap: 'truncate-end' }))
     }
   }
   return out
+}
+
+function codexReason(r) {
+  return k(r.delta) + ' uncached input · ' + k(r.out) + ' output'
 }
 
 // Why a turn was dear, in a few words, from the turn and the one before it
@@ -1632,7 +1656,9 @@ export function insights(d, now, limits = null, extra = null, burst = null) {
       out.push({ scope: 'session', tier: 'cyan', icon: '↗', text: 'Grows ' + k(grow) + '/turn: Auto Compact in ~' + left + ' turns.' })
     }
   } else if (s.ctx > 0 && s.win > 0) {
-    if (s.ctx >= s.win * CTX_RED) {
+    if (d.codex && s.ctx >= s.win * CTX_AMBER) {
+      out.push({ scope: 'session', tier: s.ctx >= s.win * CTX_RED ? 'red' : 'yellow', icon: '!', text: 'Use /compact to summarize this conversation or /new to start fresh.' })
+    } else if (s.ctx >= s.win * CTX_RED) {
       out.push({ scope: 'session', tier: 'red', icon: '!', text: 'Wasteful: every turn re-sends ' + k(s.ctx) + '. /compact now, or /clear and start fresh.' })
     } else if (s.ctx >= s.win * CTX_AMBER) {
       out.push({ scope: 'session', tier: 'yellow', icon: '!', text: 'Getting expensive: every turn re-sends ' + k(s.ctx) + '. /compact, or /clear at a break in the work.' })
@@ -1665,7 +1691,7 @@ export function insights(d, now, limits = null, extra = null, burst = null) {
     const hit = recent.reduce((a, x) => a + x[3], 0) / recent.length
     const costs = recent.map((x) => x[4]).filter((c) => c != null)
     if (hit < 85) {
-      out.push({ scope: 'session', tier: 'yellow', icon: '◇', text: 'Cache hit ' + Math.round(hit) + '%: a pause over 5 min re-writes it at ~25× a read.' })
+      out.push({ scope: 'session', tier: 'yellow', icon: '◇', text: d.codex ? 'Cache hit ' + Math.round(hit) + '% over the last ' + recent.length + ' replies.' : 'Cache hit ' + Math.round(hit) + '%: a pause over 5 min re-writes it at ~25× a read.' })
     } else if (costs.length > 0) {
       out.push({ scope: 'session', tier: 'green', icon: '◇', text: 'Median turn ' + money(median(costs), 2) + ' (last 20).' })
     }
@@ -1679,7 +1705,8 @@ export function insights(d, now, limits = null, extra = null, burst = null) {
       // Why, when the feed carries the reply's size (it is as old as that
       // otherwise, and what the turn wrote is all there is to say).
       const before = turns[turns.indexOf(worst) - 1]
-      const why = worst.length > 7 ? whyDear({ ctx: worst[1], delta: worst[2], cache: worst[3], out: worst[7], gap: before && before[5] && worst[5] ? worst[5] - before[5] : null, prev: before ? before[1] : worst[0] === 1 ? 0 : null }) : ''
+      const reason = d.codex ? codexReason : whyDear
+      const why = worst.length > 7 ? reason({ ctx: worst[1], delta: worst[2], cache: worst[3], out: worst[7], gap: before && before[5] && worst[5] ? worst[5] - before[5] : null, prev: before ? before[1] : worst[0] === 1 ? 0 : null }) : ''
       out.push({ scope: 'session', tier: 'yellow', icon: '▲', text: 'Turn ' + worst[0] + ': ' + money(worst[4], 2) + ', ' + Math.round(worst[4] / med) + '× median, ' + (why || '+' + k(worst[2]) + ' context') + '.' })
     }
   }
@@ -1933,7 +1960,7 @@ export function money(v, places) {
 
 export function k(n) {
   if (n == null || isNaN(n)) return '--'
-  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 2).replace(/\.?0+$/, '') + 'M'
+  if (n >= 1e6) return Number((n / 1e6).toFixed(n >= 1e7 ? 0 : 2)) + 'M'
   if (n >= 1e3) return Math.round(n / 1e3) + 'k'
   return String(Math.round(n))
 }
