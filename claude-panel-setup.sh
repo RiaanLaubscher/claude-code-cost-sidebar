@@ -1143,8 +1143,10 @@ import glob, json, os, sys, time, datetime as dt
 cache_path, window_days = sys.argv[1], int(sys.argv[2])
 
 PRICES = {
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-sonnet-5":   (2.00, 10.00),
+    "claude-opus-5-6":   (4.00, 20.00),
     "claude-opus-5-5":   (4.00, 20.00),
     "claude-opus-5":     (5.00, 25.00),
     "claude-haiku-4-5":  (1.00, 5.00),
@@ -1158,13 +1160,20 @@ PRICES = {
     "claude-fable-5-1":  (10.00, 50.00),
     "claude-mythos-5":   (10.00, 50.00),
     "claude-mythos-5-1": (10.00, 50.00),
+    "claude-fable-5-2":  (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
 }
 # Cache reads are 0.1x input on most models but not all: Opus 5.5 reads at
 # $0.20 (0.05x) and Fable 5.1 at $0.25 (0.025x). Pricing those at 0.1x
 # overstated a cache-heavy Opus 5.5 session by ~50%. $/1M, overrides only.
 CACHE_READ_PRICE = {
+    "claude-opus-5-6":   0.20,
     "claude-opus-5-5":   0.20,
+    "claude-sonnet-5-6": 0.10,
+    "claude-sonnet-5-5": 0.10,
     "claude-fable-5-1":  0.25,
+    "claude-fable-5-2":  0.20,
+    "claude-mythos-5-2": 0.20,
 }
 CACHE_READ_MULT, CACHE_WRITE_5M_MULT, CACHE_WRITE_1H_MULT = 0.1, 1.25, 2.0
 
@@ -2239,8 +2248,10 @@ backfill_unpriced() {
 import glob, json, os, sys, datetime as dt
 
 PRICES = {
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-sonnet-5":   (2.00, 10.00),
+    "claude-opus-5-6":   (4.00, 20.00),
     "claude-opus-5-5":   (4.00, 20.00),
     "claude-opus-5":     (5.00, 25.00),
     "claude-haiku-4-5":  (1.00, 5.00),
@@ -2254,10 +2265,17 @@ PRICES = {
     "claude-fable-5-1":  (10.00, 50.00),
     "claude-mythos-5":   (10.00, 50.00),
     "claude-mythos-5-1": (10.00, 50.00),
+    "claude-fable-5-2":  (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
 }
 CACHE_READ_PRICE = {
+    "claude-opus-5-6":   0.20,
     "claude-opus-5-5":   0.20,
+    "claude-sonnet-5-6": 0.10,
+    "claude-sonnet-5-5": 0.10,
     "claude-fable-5-1":  0.25,
+    "claude-fable-5-2":  0.20,
+    "claude-mythos-5-2": 0.20,
 }
 CACHE_READ_MULT, CACHE_WRITE_5M_MULT, CACHE_WRITE_1H_MULT = 0.1, 1.25, 2.0
 
@@ -2958,8 +2976,10 @@ c_na = sys.argv[18]
 # table that carries the #SERIES line differs from one written before it.
 
 PRICES = {  # model id -> (input $/1M, output $/1M)
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-sonnet-5":   (2.00, 10.00),
+    "claude-opus-5-6":   (4.00, 20.00),
     "claude-opus-5-5":   (4.00, 20.00),
     "claude-opus-5":     (5.00, 25.00),
     "claude-haiku-4-5":  (1.00, 5.00),
@@ -2973,13 +2993,20 @@ PRICES = {  # model id -> (input $/1M, output $/1M)
     "claude-fable-5-1":  (10.00, 50.00),
     "claude-mythos-5":   (10.00, 50.00),
     "claude-mythos-5-1": (10.00, 50.00),
+    "claude-fable-5-2":  (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
 }
 # Cache reads are 0.1x input on most models but not all: Opus 5.5 reads at
 # $0.20 (0.05x) and Fable 5.1 at $0.25 (0.025x). Pricing those at 0.1x
 # overstated a cache-heavy Opus 5.5 session by ~50%. $/1M, overrides only.
 CACHE_READ_PRICE = {
+    "claude-opus-5-6":   0.20,
     "claude-opus-5-5":   0.20,
+    "claude-sonnet-5-6": 0.10,
+    "claude-sonnet-5-5": 0.10,
     "claude-fable-5-1":  0.25,
+    "claude-fable-5-2":  0.20,
+    "claude-mythos-5-2": 0.20,
 }
 CACHE_READ_MULT, CACHE_WRITE_5M_MULT, CACHE_WRITE_1H_MULT = 0.1, 1.25, 2.0
 

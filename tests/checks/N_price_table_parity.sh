@@ -32,12 +32,18 @@ check_N_price_table_parity() {
   assert_contains "Opus 5.5 at 4/20"    '"claude-opus-5-5":(4.00,20.00),' "$a"
   assert_contains "Sonnet 5 at 2/10"    '"claude-sonnet-5":(2.00,10.00),' "$a"
   assert_contains "Sonnet 5.5 at 2/10"  '"claude-sonnet-5-5":(2.00,10.00),' "$a"
+  assert_contains "Opus 5.6 at 4/20"    '"claude-opus-5-6":(4.00,20.00),' "$a"
+  assert_contains "Sonnet 5.6 at 2/10"  '"claude-sonnet-5-6":(2.00,10.00),' "$a"
   assert_contains "Haiku 4.5 at 1/5"    '"claude-haiku-4-5":(1.00,5.00),' "$a"
   # Claude Code logs Haiku by its dated id: without this row every Haiku
   # turn showed "?" and "no known price".
   assert_contains "Haiku 4.5 dated id at 1/5" '"claude-haiku-4-5-20251001":(1.00,5.00),' "$a"
   assert_contains "Fable 5.1 at 10/50"  '"claude-fable-5-1":(10.00,50.00),' "$a"
   assert_contains "Mythos 5.1 at 10/50" '"claude-mythos-5-1":(10.00,50.00),' "$a"
+  # Fable 5.2 is cheaper than 5.1; with no row every Fable 5.2 turn showed
+  # "?" and the footer said "no price for claude-fable-5-2" (2026-12-06).
+  assert_contains "Fable 5.2 at 8/40"   '"claude-fable-5-2":(8.00,40.00),' "$a"
+  assert_contains "Mythos 5.2 at 8/40"  '"claude-mythos-5-2":(8.00,40.00),' "$a"
 
   # The cache-read overrides are duplicated the same way, and a missing one
   # overstates a cache-heavy session by ~50% (Opus 5.5 reads at 0.05x).
@@ -46,4 +52,8 @@ check_N_price_table_parity() {
   assert_eq "cache-read override tables 1 and 2 agree" "$ca" "$cb"
   assert_eq "cache-read override tables 1 and 3 agree" "$ca" "$cc"
   assert_contains "Opus 5.5 cache reads at 0.20" '"claude-opus-5-5":0.20,' "$ca"
+  assert_contains "Opus 5.6 cache reads at 0.20" '"claude-opus-5-6":0.20,' "$ca"
+  assert_contains "Sonnet 5.6 cache reads at 0.10" '"claude-sonnet-5-6":0.10,' "$ca"
+  assert_contains "Sonnet 5.5 cache reads at 0.10" '"claude-sonnet-5-5":0.10,' "$ca"
+  assert_contains "Fable 5.2 cache reads at 0.20" '"claude-fable-5-2":0.20,' "$ca"
 }

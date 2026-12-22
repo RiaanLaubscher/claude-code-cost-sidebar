@@ -26,8 +26,10 @@ import collections, datetime as dt, glob, json, os, sys
 # CACHE_READ; cache writes are 1.25x (5 minute) and 2x (1 hour) input. Fast
 # mode bills 2x on every token class.
 PRICES = {
+    "claude-fable-5-2": (8.00, 40.00), "claude-mythos-5-2": (8.00, 40.00),
     "claude-fable-5-1": (10.00, 50.00), "claude-fable-5": (10.00, 50.00),
     "claude-mythos-5-1": (10.00, 50.00), "claude-mythos-5": (10.00, 50.00),
+    "claude-opus-5-6": (4.00, 20.00), "claude-sonnet-5-6": (2.00, 10.00),
     "claude-opus-5-5": (4.00, 20.00), "claude-opus-5": (5.00, 25.00),
     "claude-opus-4-8": (5.00, 25.00), "claude-opus-4-7": (5.00, 25.00),
     "claude-opus-4-6": (5.00, 25.00),
@@ -35,7 +37,9 @@ PRICES = {
     "claude-sonnet-4-6": (3.00, 15.00),
     "claude-haiku-4-5": (1.00, 5.00), "claude-haiku-4-5-20251001": (1.00, 5.00),
 }
-CACHE_READ = {"claude-opus-5-5": 0.20, "claude-fable-5-1": 0.25}
+CACHE_READ = {"claude-opus-5-6": 0.20, "claude-sonnet-5-6": 0.10, "claude-sonnet-5-5": 0.10,
+              "claude-opus-5-5": 0.20, "claude-fable-5-1": 0.25,
+              "claude-fable-5-2": 0.20, "claude-mythos-5-2": 0.20}
 
 start, end = (dt.date.fromisoformat(a) for a in sys.argv[1:3])
 seen = set()
