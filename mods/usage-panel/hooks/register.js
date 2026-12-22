@@ -139,7 +139,6 @@ export function register(on) {
     await readBackground($)
     await readBurst($)
     await readLimits($)
-    await readExtras($)
     $.clock.every(FEED_MS, async () => { await feed($) })
     $.clock.every(LIMITS_MS, async () => { if (await readLimits($)) $.ui.invalidate('ui.render') })
     $.clock.every(EXTRA_MS, async () => { if (await readExtras($)) $.ui.invalidate('ui.render') })
@@ -180,6 +179,7 @@ export function register(on) {
     const pollPc = async () => { if (await readPc($)) $.ui.invalidate('ui.render') }
     $.clock.after(1, pollPc)
     $.clock.every(LOCKS_MS, pollPc)
+    if (await readExtras($)) $.ui.invalidate('ui.render')
     return next(e)
   })
 
