@@ -1536,3 +1536,21 @@ test('while a sleeping PC keeps the call waiting the card says checking, and old
     expect(await rlockCard($)).toEqual(['rlock', 'Mac  free', 'PC   checking…'])
   })
 })
+
+test('a Burst dashboard that hangs on its slower figures does not hold up the sidebar or the rlock card', async ($, on) => {
+  await withRlock({ mac: MAC_BUSY }, async () => {
+    const opened: object[] = []
+    const clock = stubs(on, [doc({ burst: BURST })], [], {}, opened)
+    on('http.fetch', ($, e) => {
+      if (e.url.endsWith('/api/worker')) return { value: { status: 200, ok: true, headers: {}, text: pcAnswer() } }
+      if (e.url.includes('/api/mod')) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(mod()) } }
+      return e.url.endsWith('/api/responses') ? { deny: 'none' } : new Promise(() => {})
+    })
+    void start($)
+    await clock.advance(6000)
+    expect(opened.length).toBe(1)
+    const card = (await rlockCard($))!.join()
+    expect(card).toContain('docs-site')
+    expect(card).toContain('shop-api')
+  })
+})
