@@ -63,11 +63,11 @@ function draw(node, width) {
   return rows
 }
 
-export function render(d, width, locks, color = true) {
+export function render(d, width, locks, color = true, pc = null) {
   const Text = props => ({ ...props, text: true })
   const Box = props => props
   const extra = [Text({ children: ['Codex CLI ' + d.codex.version + ' · ' + (d.codex.provider || 'unknown provider')], wrap: 'wrap' })]
-  const tree = panel(Box, Text, d, width, d.at, '', null, extra, null, d.limits, d.extra, null, locks)
+  const tree = panel(Box, Text, d, width, d.at, '', null, extra, null, d.limits, d.extra, null, locks, pc)
   const lines = tree.flatMap(node => draw(node, width))
   return color ? lines : lines.map(stripVTControlCharacters)
 }

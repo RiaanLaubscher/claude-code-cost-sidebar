@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { axis, insights, k, layoutOf, limitsOf, locksOf, modelName, money, pie, planOf, relayout, share, weekGone, whyDear } from '../hooks/register.js'
+import { axis, brief, insights, k, layoutOf, limitsOf, locksOf, modelName, money, pcStatus, pie, planOf, relayout, share, weekGone, whyDear } from '../hooks/register.js'
 
 const PANE = {
   plugin: 'usage-panel',
@@ -69,6 +69,9 @@ let burstMod: object | null = null
 // What `rlock status -json` prints; null is no rlock.
 let rlockOut: string | null = null
 
+let pcConfig: string | null = null
+let pcCliOut: string | null = null
+
 // Ghostty Dock's background for this session's terminal; null is no file.
 let dockBg: string | null = null
 
@@ -86,6 +89,10 @@ function stubs(on, files: Array<object | null>, runs: string[][] = [], store: Re
   on('store.get', ($, e) => (e.key in store ? { value: store[e.key] } : { value: undefined }))
   on('store.set', ($, e) => { store[e.key] = e.value; return { value: undefined } })
   on('process.run', ($, e) => {
+    if (e.argv[0] === '/Users/me/.local/bin/rlock' && e.argv.includes('-pc')) {
+      runs.push(e.argv)
+      return { value: pcCliOut === null ? { exitCode: 1, stdout: '', stderr: 'unreachable' } : { exitCode: 0, stdout: pcCliOut, stderr: '' } }
+    }
     if (e.argv[0] === '/Users/me/.local/bin/rlock') return { value: rlockOut === null ? { exitCode: 1, stdout: '', stderr: 'not found' } : { exitCode: 0, stdout: rlockOut, stderr: '' } }
     runs.push(e.argv)
     return { value: { exitCode: 0, stdout: 'started\n', stderr: '' } }
@@ -94,6 +101,7 @@ function stubs(on, files: Array<object | null>, runs: string[][] = [], store: Re
   on('fs.read', ($, e) => {
     if (e.path === '/Users/me/.config/claude-burst/mod.json' && burstMod) return { value: JSON.stringify(burstMod) }
     if (e.path === '/Users/me/.local/state/ghostty-dock/backgrounds/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c') return dockBg === null ? { deny: 'no such file' } : { value: dockBg }
+    if (e.path === '/Users/me/.config/rlock/remote.json' && pcConfig !== null) return { value: pcConfig }
     if (!e.path.endsWith('/mod/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeb598c.json')) return { deny: 'no such file' }
     const f = files[Math.min(i++, files.length - 1)]
     return f === null ? { deny: 'no such file' } : { value: JSON.stringify(f) }
@@ -1322,7 +1330,7 @@ const RLOCK = JSON.stringify([
 test('rlock status is read into holders and queues; anything else is no rlock', () => {
   const l = locksOf(RLOCK) as any[]
   expect(l.map((x) => x.resource)).toEqual(['claude-md-verify', 'heavy'])
-  expect(l[0]).toEqual({ resource: 'claude-md-verify', holder: null, queue: [] })
+  expect(l[0]).toEqual({ resource: 'claude-md-verify', holder: null, queue: [], light: [] })
   expect(l[1].holder.project).toBe('digivacc-app')
   expect(l[1].queue.map((j: any) => j.project)).toEqual(['new-company', 'party-kinds'])
   expect(l[1].queue[0].command).toBe('. /tmp/a.env && npm ci')
@@ -1349,4 +1357,182 @@ test('without rlock installed there is no rlock card', async ($, on) => {
   await start($)
   const text = JSON.stringify(await $.ui.render({ ...PANE }))
   expect(text).not.toContain('queued')
+})
+
+const at = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
+const MAC_FREE = JSON.stringify([{ resource: 'heavy', queue: [], light: [] }, { resource: 'spare', queue: [], light: [] }])
+const MAC_BUSY = JSON.stringify([{ resource: 'heavy', holder: { project: 'docs-site', command: 'npm test', since: at(65) }, queue: [], light: [] }])
+const PC_LOCKS = [
+  { resource: 'probe', queue: [], light: [] },
+  {
+    resource: 'heavy',
+    holder: { project: 'shop-api', worktree: '42-checkout', command: '/Users/me/code/shop/logs/42/run-all.sh', since: at(125) },
+    queue: [{ project: 'shop-web', command: 'cd /Users/me/code/shop-web && npm run build', since: at(30) }],
+    light: [{ project: 'linter', command: 'npx eslint .', since: at(5) }],
+  },
+]
+const pcAnswer = (over: object = {}) => JSON.stringify({ host: 'build-pc', resources: PC_LOCKS, offline: false, ...over })
+
+async function rlockCard($) {
+  const tree = await $.ui.render({ ...PANE })
+  const find = (n) => (n && typeof n === 'object' ? (n.key === 'rlock' || n.props?.key === 'rlock' ? n : (n.children || n.props?.children || []).map(find).find(Boolean)) : undefined)
+  const text = (n) => (typeof n === 'string' ? n : (n.children || n.props?.children || []).map(text).join(''))
+  const card = find(tree)
+  return card ? (card.children || card.props.children).map(text) : null
+}
+
+async function withRlock(over: { mac?: string | null; config?: string | null; cli?: string | null }, run: () => Promise<void>) {
+  rlockOut = over.mac === undefined ? MAC_FREE : over.mac
+  pcConfig = over.config === undefined ? '{"host":"build-pc"}' : over.config
+  pcCliOut = over.cli ?? null
+  try { await run() } finally { rlockOut = pcConfig = pcCliOut = null }
+}
+
+function service(on, answer: () => string | null) {
+  const asked: string[] = []
+  on('http.fetch', ($, e) => {
+    asked.push(e.url)
+    const text = answer()
+    return text === null ? { deny: 'connection refused' } : { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  return asked
+}
+
+test('a job and a queue on the PC are drawn under the PC, and the Mac shows as free', async ($, on) => {
+  await withRlock({}, async () => {
+    const clock = stubs(on, [doc()])
+    service(on, () => pcAnswer())
+    await start($)
+    await clock.advance(10)
+    expect(await rlockCard($)).toEqual([
+      'rlock  2 running · 1 queued',
+      'Mac  free',
+      'PC   busy · 1 queued',
+      '▶ shop-api/42-checkout  2m05s',
+      '  run-all.sh',
+      '#1 shop-web  30s',
+      '  cd shop-web && npm run build',
+      'without the lock: linter',
+    ])
+  })
+})
+
+test('with both machines busy each job is under its own machine', async ($, on) => {
+  await withRlock({ mac: MAC_BUSY }, async () => {
+    const clock = stubs(on, [doc()])
+    service(on, () => pcAnswer({ resources: [{ ...PC_LOCKS[1], queue: [], light: [] }] }))
+    await start($)
+    await clock.advance(10)
+    expect(await rlockCard($)).toEqual([
+      'rlock  2 running',
+      'Mac  busy', '▶ docs-site  1m05s', '  npm test',
+      'PC   busy', '▶ shop-api/42-checkout  2m05s', '  run-all.sh',
+    ])
+  })
+})
+
+test('the Mac is drawn before the PC has answered', async ($, on) => {
+  await withRlock({ mac: MAC_BUSY }, async () => {
+    stubs(on, [doc()])
+    service(on, () => pcAnswer())
+    await start($)
+    expect((await rlockCard($))!.slice(0, 2)).toEqual(['rlock  1 running', '▶ docs-site  1m05s'])
+  })
+})
+
+test('a PC that stops answering is offline, and its last job is no longer drawn', async ($, on) => {
+  await withRlock({}, async () => {
+    const clock = stubs(on, [doc()])
+    let answer: string | null = pcAnswer()
+    service(on, () => answer)
+    await start($)
+    await clock.advance(10)
+    expect((await rlockCard($))!.join()).toContain('shop-api')
+    answer = pcAnswer({ resources: null, offline: true })
+    await clock.advance(20_000)
+    expect(await rlockCard($)).toEqual(['rlock', 'Mac  free', 'PC   offline'])
+  })
+})
+
+test('without the rlock service the PC is asked over the command line, and a failure there is offline', async ($, on) => {
+  await withRlock({ cli: JSON.stringify(PC_LOCKS.map((l) => ({ ...l, resource: 'build-pc / ' + l.resource }))) }, async () => {
+    const runs: string[][] = []
+    const clock = stubs(on, [doc()], runs)
+    service(on, () => null)
+    await start($)
+    await clock.advance(10)
+    expect(runs).toContainEqual(['/Users/me/.local/bin/rlock', 'status', '-pc', '-json'])
+    expect((await rlockCard($))![3]).toBe('▶ shop-api/42-checkout  2m05s')
+    pcCliOut = null
+    await clock.advance(20_000)
+    expect((await rlockCard($))!.at(-1)).toBe('PC   offline')
+  })
+})
+
+test('the PC is asked every 15 seconds, and not while another session has just asked', async ($, on) => {
+  await withRlock({}, async () => {
+    const store: Record<string, any> = {}
+    const clock = stubs(on, [doc()], [], store)
+    const asked = service(on, () => pcAnswer())
+    await start($)
+    await clock.advance(10)
+    expect(asked).toEqual(['http://127.0.0.1:7373/api/worker'])
+    await clock.advance(10_000)
+    expect(asked.length).toBe(1)
+    await clock.advance(10_000)
+    expect(asked.length).toBe(2)
+    store['rlock-pc'] = { at: NOW + 34, host: 'build-pc', offline: false, locks: [] }
+    await clock.advance(15_000)
+    expect(asked.length).toBe(2)
+    expect((await rlockCard($))!.at(-1)).toBe('PC   free')
+  })
+})
+
+test('with no PC configured the card is the Mac alone and nothing is asked', async ($, on) => {
+  await withRlock({ mac: MAC_BUSY, config: null }, async () => {
+    const clock = stubs(on, [doc()])
+    const asked = service(on, () => pcAnswer())
+    await start($)
+    await clock.advance(20_000)
+    expect(await rlockCard($)).toEqual(['rlock  1 running', '▶ docs-site  1m25s', '  npm test'])
+    expect(asked).toEqual([])
+  })
+})
+
+test('with a PC configured but no rlock there is no card and nothing is asked', async ($, on) => {
+  await withRlock({ mac: null }, async () => {
+    const clock = stubs(on, [doc()])
+    const asked = service(on, () => pcAnswer())
+    await start($)
+    await clock.advance(20_000)
+    expect(await rlockCard($)).toBeNull()
+    expect(asked).toEqual([])
+  })
+})
+
+test('a PC with no locks yet is free, and an unreadable answer is offline', async () => {
+  const no = async () => { throw new Error('no') }
+  expect(await pcStatus('build-pc', async () => pcAnswer({ resources: null }), no)).toEqual({ host: 'build-pc', offline: false, locks: [] })
+  expect((await pcStatus('build-pc', async () => '<html>', async () => 'oops')).offline).toBe(true)
+  expect((await pcStatus('build-pc', async () => pcAnswer({ host: '' }), no)).offline).toBe(true)
+})
+
+test('commands keep the file name of an absolute path and leave the rest alone', () => {
+  expect(brief('/Users/me/code/shop/logs/42/run-all.sh --fast')).toBe('run-all.sh --fast')
+  expect(brief('. /tmp/a.env && bash ~/bin/gate.sh > /dev/null')).toBe('. a.env && bash gate.sh > /dev/null')
+  expect(brief('curl https://example.com/a/b src/lib/x.test.ts ./run.sh')).toBe('curl https://example.com/a/b src/lib/x.test.ts ./run.sh')
+})
+
+test('while a sleeping PC keeps the call waiting the card says checking, and old jobs are not drawn', async ($, on) => {
+  await withRlock({}, async () => {
+    const clock = stubs(on, [doc()])
+    let hang = false
+    on('http.fetch', () => (hang ? new Promise(() => {}) : { value: { status: 200, ok: true, headers: {}, text: pcAnswer() } }))
+    await start($)
+    await clock.advance(10)
+    expect((await rlockCard($))!.join()).toContain('shop-api')
+    hang = true
+    await clock.advance(60_000)
+    expect(await rlockCard($)).toEqual(['rlock', 'Mac  free', 'PC   checking…'])
+  })
 })

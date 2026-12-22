@@ -30,6 +30,13 @@ const STALE_S = 180 // older than this, the feed has stopped
 const LIMITS_MS = 15000 // the plan's limits: Burst keeps only its last 20 replies
 const EXTRA_MS = 60000 // Burst's slower figures
 const LOCKS_MS = 5000 // rlock's holder and queue: a job starts or finishes without warning
+const PC_MS = 15000
+const PC_STALE_S = 45
+const PC_TIMEOUT_MS = 8000
+const PC_KEY = 'rlock-pc'
+export const PC_CONFIG = '/.config/rlock/remote.json'
+export const PC_URL = 'http://127.0.0.1:7373/api/worker'
+export const PC_ARGS = ['status', '-pc', '-json']
 const LIMITS_KEY = 'limits'
 // The context without Claude Burst, as a share of the model's window: green
 // under 40%, amber to 70%, red beyond (400k and 700k of a 1M window). Every
@@ -76,7 +83,9 @@ let burst = null // { down, mod }: Burst's /api/mod answer; null without Burst
 let burstRaw = ''
 let limits = null // [{ key, util, reset }]: the plan's limits, as Anthropic last reported them
 let extra = null // { saved, secondary, warn, comp, auto }: Burst's slower figures, the percent of its limit it warns at, and this folder's compaction limit
-let locks = null // [{ resource, holder, queue }]: rlock status -json; null when rlock is not installed
+let locks = null // [{ resource, holder, queue, light }]: rlock status -json; null when rlock is not installed
+let pc = null
+let pcReading = false
 const warned = {} // limit window and reset time -> the level already toasted
 
 // A stored layout made whole: unknown names dropped, sections added since
@@ -168,6 +177,9 @@ export function register(on) {
         $.ui.log('could not open the usage sidebar: ' + err)
       }
     }
+    const pollPc = async () => { if (await readPc($)) $.ui.invalidate('ui.render') }
+    $.clock.after(1, pollPc)
+    $.clock.every(LOCKS_MS, pollPc)
     return next(e)
   })
 
@@ -296,7 +308,7 @@ export function register(on) {
     }
     // Beside Uncompacted Size while a compaction runs, and only then.
     const busy = compacting ? Text({ color: 'yellow', bold: true, children: [COMPACTING] }) : null
-    const rows = panel(Box, Text, data, width, now, feedError, layout, extras, burst, limits, extra, busy, locks)
+    const rows = panel(Box, Text, data, width, now, feedError, layout, extras, burst, limits, extra, busy, locks, pc)
     // At the top right, where a close mark is looked for. The button above
     // the prompt brings the sidebar back.
     const top = Box({ flexDirection: 'row', justifyContent: 'flex-end', children: [Button({ key: 'usage-hide', label: 'Hide', role: 'dismiss', onPress: () => hidePane($) })] })
@@ -386,14 +398,16 @@ async function readBackground($) {
   return true
 }
 
-// rlock's resources as `rlock status -json` prints them: [] or null for
+// rlock's resources as `rlock status -json` prints them: null for
 // anything else, so a changed format hides the section, not the sidebar.
 export function locksOf(json) {
   let rows
   try { rows = JSON.parse(json) } catch (err) { return null }
+  if (rows === null) return []
   if (!Array.isArray(rows)) return null
   const job = (j) => ({
     project: String((j && j.project) || '?'),
+    worktree: String((j && j.worktree) || ''),
     command: String((j && j.command) || '').replace(/\s+/g, ' ').trim(),
     since: j && j.since ? Date.parse(j.since) / 1000 : NaN,
   })
@@ -401,7 +415,28 @@ export function locksOf(json) {
     resource: r.resource,
     holder: r.holder ? job(r.holder) : null,
     queue: Array.isArray(r.queue) ? r.queue.map(job) : [],
+    light: Array.isArray(r.light) ? r.light.map(job) : [],
   }))
+}
+
+export function pcHost(json) {
+  try { return String(JSON.parse(json).host || '') } catch (err) { return '' }
+}
+
+export async function pcStatus(host, fetchStatus, runStatus) {
+  let worker = null
+  try { worker = JSON.parse(await fetchStatus()) } catch (err) { worker = null }
+  if (worker && worker.host === host) {
+    const rows = worker.offline ? null : locksOf(JSON.stringify(worker.resources || []))
+    return { host, offline: !rows, locks: rows || [] }
+  }
+  let found = null
+  try { found = locksOf(await runStatus()) } catch (err) { found = null }
+  const prefix = host + ' / '
+  return {
+    host, offline: !found,
+    locks: (found || []).map((l) => ({ ...l, resource: l.resource.startsWith(prefix) ? l.resource.slice(prefix.length) : l.resource })),
+  }
 }
 
 // True when what the section draws changed. A held or queued job's time
@@ -417,7 +452,49 @@ async function readLocks($) {
     next = null
   }
   locks = next
-  return JSON.stringify(locks) !== before || (locks || []).some((l) => l.holder || l.queue.length > 0)
+  return JSON.stringify(locks) !== before || (locks || []).some(inUse)
+}
+
+function inUse(l) {
+  return !!l.holder || l.queue.length > 0 || l.light.length > 0
+}
+
+async function readPc($) {
+  if (pcReading || !up || !locks || layoutOf(layout).hidden.includes('rlock')) return false
+  pcReading = true
+  try {
+    let host = ''
+    try { host = pcHost(await $.fs.read(home + PC_CONFIG)) } catch (err) { host = '' }
+    if (!host) {
+      const had = pc !== null
+      pc = null
+      return had
+    }
+    if (!pc || pc.host !== host) {
+      pc = { host, at: 0, offline: false, locks: [] }
+      $.ui.invalidate('ui.render')
+    }
+    const at = (await $.clock.now()) / 1000
+    let next = null
+    try { next = await $.store.get(PC_KEY) } catch (err) { next = null }
+    if (!next || next.host !== host || !(Math.abs(at - next.at) < PC_MS / 1000)) {
+      next = { at, ...(await pcStatus(host, async () => {
+        const r = await $.http.fetch(PC_URL, { timeoutMs: PC_TIMEOUT_MS })
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        return r.text
+      }, async () => {
+        const r = await $.process.run([home + '/.local/bin/rlock', ...PC_ARGS], { timeoutMs: PC_TIMEOUT_MS })
+        if (r.exitCode !== 0) throw new Error(r.stderr)
+        return r.stdout
+      })) }
+      try { await $.store.set(PC_KEY, next) } catch (err) { $.ui.log('could not share the rlock PC status: ' + err) }
+    }
+    const moved = next.at !== pc.at
+    pc = next
+    return moved || pc.locks.some(inUse)
+  } finally {
+    pcReading = false
+  }
 }
 
 // Burst's own account of this session, from its dashboard. True when what
@@ -725,7 +802,7 @@ const TIER = { green: 'green', yellow: 'yellow', red: 'red', purple: 'magenta', 
 const ACCENT = 'cyan'
 const BLOCKS = ' ▁▂▃▄▅▆▇█'
 
-export function panel(Box, Text, d, width, now, feedError, layout, extras = [], burst = null, limits = null, extra = null, busy = null, locks = null) {
+export function panel(Box, Text, d, width, now, feedError, layout, extras = [], burst = null, limits = null, extra = null, busy = null, locks = null, pc = null) {
   const T = (children, props = {}) => Text({ ...props, children: Array.isArray(children) ? children : [children] })
   const rows = []
   if (!d) {
@@ -791,7 +868,7 @@ export function panel(Box, Text, d, width, now, feedError, layout, extras = [], 
     sessions: () => topSection(Box, T, d, IW),
     days: () => daysSection(Box, T, d, IW),
     projects: () => [...projectsSection(Box, T, d, IW), ...notes('general')],
-    rlock: () => locksSection(Box, T, locks, IW, now),
+    rlock: () => locksSection(Box, T, locks, pc, IW, now),
   }
   const lay = layoutOf(layout)
   for (const id of lay.order) {
@@ -1509,29 +1586,75 @@ function daysSection(Box, T, d, W) {
   return out
 }
 
-// ---- rlock: who holds each shared lock, and what waits for it
+// ---- rlock: who holds each shared lock on each machine, and what waits for it
 
 function waited(s) {
   if (!(s >= 0)) return '--'
   return s < 60 ? Math.floor(s) + 's' : s < 3600 ? Math.floor(s / 60) + 'm' + String(Math.floor(s % 60)).padStart(2, '0') + 's' : Math.floor(s / 3600) + 'h' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm'
 }
 
-function locksSection(Box, T, locks, W, now) {
-  if (!locks || locks.length === 0) return []
-  const busy = locks.filter((l) => l.holder || l.queue.length > 0)
-  const waiting = locks.reduce((n, l) => n + l.queue.length, 0)
-  const out = [heading(T, 'rlock', waiting > 0 ? waiting + ' queued' : busy.length > 0 ? 'nothing queued' : 'all free')]
-  for (const l of busy) {
-    out.push(Box({ flexDirection: 'row', marginTop: out.length > 1 ? 1 : 0, children: [T([T(l.resource, { bold: true }), T('  ' + (l.queue.length > 0 ? l.queue.length + ' waiting' : 'no queue'), { dimColor: true })], { wrap: 'truncate-end' })] }))
-    if (l.holder) {
-      out.push(T([T('▶ ', { color: 'green' }), T(l.holder.project, { bold: true }), T('  ' + waited(now - l.holder.since), { dimColor: true }), T('  ' + l.holder.command, { dimColor: true })], { wrap: 'truncate-end' }))
-    }
-    l.queue.forEach((j, i) => {
-      out.push(T([T('#' + (i + 1) + ' ', { color: 'yellow' }), T(j.project), T('  ' + waited(now - j.since), { color: 'yellow' }), T('  ' + j.command, { dimColor: true })], { wrap: 'truncate-end' }))
-    })
+export function brief(command) {
+  return command.replace(/(^|[\s"'=(])(?!\/dev\/)~?(?:\/[^\s"'\/]+)*\/([^\s"'\/]+)/g, '$1$2')
+}
+
+function folded(text, width, most) {
+  const out = []
+  while (text.length > width && out.length < most - 1) {
+    const space = text.lastIndexOf(' ', width)
+    const n = space > width / 2 ? space : width
+    out.push(text.slice(0, n))
+    text = text.slice(n).trimStart()
   }
-  const free = locks.filter((l) => !l.holder && l.queue.length === 0).map((l) => l.resource)
-  if (free.length > 0 && busy.length > 0) out.push(T('free: ' + free.join(', '), { dimColor: true, wrap: 'truncate-end' }))
+  return [...out, text.length > width ? text.slice(0, width - 1) + '…' : text]
+}
+
+function jobRows(T, j, mark, waiting, W, now) {
+  const time = waited(Math.max(0, now - j.since))
+  const name = j.worktree && j.worktree !== j.project ? j.project + '/' + j.worktree : j.project
+  return [
+    T([
+      T(mark + ' ', { color: waiting ? 'yellow' : 'green' }),
+      T(cut(name, Math.max(8, W - mark.length - time.length - 3)), { bold: !waiting }),
+      T('  ' + time, waiting ? { color: 'yellow' } : { dimColor: true }),
+    ], { wrap: 'truncate-end' }),
+    ...(j.command ? folded(brief(j.command), W - 2, waiting ? 1 : 2) : []).map((line) => T('  ' + line, { dimColor: true, wrap: 'truncate-end' })),
+  ]
+}
+
+function locksSection(Box, T, locks, pc, W, now) {
+  if (!locks || (locks.length === 0 && !pc)) return []
+  const machines = [{ name: 'Mac', state: 'known', locks }]
+  if (pc) {
+    const state = !(now - pc.at <= PC_STALE_S) ? 'checking…' : pc.offline ? 'offline' : 'known'
+    machines.push({ name: 'PC', state, locks: state === 'known' ? pc.locks : [] })
+  }
+  const all = machines.flatMap((m) => m.locks)
+  const queued = (ls) => ls.reduce((n, l) => n + l.queue.length, 0)
+  const running = all.reduce((n, l) => n + (l.holder ? 1 : 0) + l.light.length, 0)
+  const totals = [running > 0 && running + ' running', queued(all) > 0 && queued(all) + ' queued'].filter(Boolean).join(' · ')
+  const out = [heading(T, 'rlock', totals || (machines.every((m) => m.state === 'known') ? 'all free' : ''))]
+  let gap = 0
+  for (const m of machines) {
+    const busy = m.locks.filter(inUse)
+    if (pc) {
+      const word = m.state !== 'known' ? m.state : busy.length > 0 ? 'busy' : 'free'
+      const waiting = queued(m.locks)
+      out.push(Box({
+        flexDirection: 'row', marginTop: gap, children: [T([
+          T(pad(m.name, 5), { bold: true }),
+          T(word, word === 'busy' ? { color: 'green' } : word === 'offline' ? { color: 'yellow' } : { dimColor: true }),
+          waiting > 0 ? T(' · ' + waiting + ' queued', { color: 'yellow' }) : '',
+        ], { wrap: 'truncate-end' })],
+      }))
+    }
+    for (const l of busy) {
+      if (l.resource !== 'heavy') out.push(T('lock: ' + l.resource, { dimColor: true, wrap: 'truncate-end' }))
+      if (l.holder) out.push(...jobRows(T, l.holder, '▶', false, W, now))
+      l.queue.forEach((j, i) => out.push(...jobRows(T, j, '#' + (i + 1), true, W, now)))
+      if (l.light.length > 0) out.push(T('without the lock: ' + l.light.map((j) => j.worktree || j.project).join(', '), { dimColor: true, wrap: 'truncate-end' }))
+    }
+    gap = busy.length > 0 ? 1 : 0
+  }
   return out
 }
 

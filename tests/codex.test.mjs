@@ -229,3 +229,29 @@ test('selected model and effort update during a turn without repricing replies o
   assert.ok(Math.abs(updated.session.cost - 0.0474) < 1e-9)
   assert.doesNotMatch(render(updated, 58, null, false).join('\n'), /Last reply/)
 })
+
+test('the rlock card shows each machine, asks the PC through rlock, and says when the PC is offline', t => {
+  const home = sandbox(t)
+  const bin = join(home, '.local/bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(join(home, '.config/rlock'), { recursive: true })
+  writeFileSync(join(home, 'sessions/rollout-test.jsonl'), jsonl(meta(), context('gpt-6.3-astra'), reply(1)))
+  writeFileSync(join(home, '.config/rlock/remote.json'), '{"host":"test-build-pc"}')
+  const pc = JSON.stringify([{ resource: 'test-build-pc / heavy', queue: [], light: [],
+    holder: { project: 'shop-api', worktree: '42-checkout', command: '/work/logs/42/run-all.sh', since: new Date().toISOString() } }])
+  const mac = '[{"resource":"heavy","queue":[],"light":[]}]'
+  const script = onPc => '#!/bin/sh\ncase "$*" in *-pc*) ' + onPc + ' ;; *) echo \'' + mac + '\' ;; esac\n'
+  const once = () => execFileSync(process.execPath, [join(root, 'codex/main.mjs'), '--once'], { env: { ...process.env, HOME: home, CODEX_HOME: home }, encoding: 'utf8' })
+  writeFileSync(join(bin, 'rlock'), script("echo '" + pc + "'"), { mode: 0o755 })
+  const busy = once()
+  assert.match(busy, /Mac  free/)
+  assert.match(busy, /PC   busy[^]*▶ shop-api\/42-checkout[^]*  run-all\.sh/)
+  writeFileSync(join(bin, 'rlock'), script('exit 1'), { mode: 0o755 })
+  const offline = once()
+  assert.match(offline, /Mac  free/)
+  assert.match(offline, /PC   offline/)
+  rmSync(join(home, '.config/rlock/remote.json'))
+  const alone = once()
+  assert.match(alone, /rlock  all free/)
+  assert.doesNotMatch(alone, /PC   /)
+})
