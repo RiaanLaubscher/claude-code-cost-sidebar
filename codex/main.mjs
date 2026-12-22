@@ -1,9 +1,11 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { emitKeypressEvents } from 'node:readline'
 import { stdin, stdout, env } from 'node:process'
-import { locksOf } from '../mods/usage-panel/hooks/register.js'
+import { promisify } from 'node:util'
+import { locksOf, PC_ARGS, PC_CONFIG, PC_URL, pcHost, pcStatus } from '../mods/usage-panel/hooks/register.js'
 import { report, scan } from './usage.mjs'
 import { render } from './terminal.mjs'
 
@@ -28,15 +30,30 @@ function launch([pid, ...argv]) {
   }
 }
 
+const rlock = join(homedir(), '.local/bin/rlock')
+
 function readLocks() {
   try {
-    return locksOf(execFileSync(join(homedir(), '.local/bin/rlock'), ['status', '-json'], {
+    return locksOf(execFileSync(rlock, ['status', '-json'], {
       encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'],
     }))
   } catch { return null }
 }
 
-function watch(target) {
+function readPcHost() {
+  try { return pcHost(readFileSync(join(homedir(), PC_CONFIG), 'utf8')) } catch { return '' }
+}
+
+async function readPc(host, timeout) {
+  const at = Date.now() / 1000
+  return { at, ...await pcStatus(host, async () => {
+    const r = await fetch(PC_URL, { signal: AbortSignal.timeout(timeout) })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    return r.text()
+  }, async () => (await promisify(execFile)(rlock, PC_ARGS, { timeout })).stdout) }
+}
+
+async function watch(target) {
   const cache = new Map()
   const interactive = mode !== '--once' && !!stdout.isTTY && !!stdin.isTTY
   let sid = target.sid
@@ -44,6 +61,8 @@ function watch(target) {
   let offset = 0
   let lines = []
   let locks
+  let pc = null
+  let pcReading = false
   let snapshot
 
   function paint() {
@@ -52,7 +71,7 @@ function watch(target) {
     const s = snapshot.sessions.find(x => x.sid === sid)
     if (width < 38) lines = ['Widen to 38 columns.']
     else if (!s) lines = ['◆ Codex · API estimates', '', sid ? 'Session not found' : 'Waiting for a Codex CLI session…']
-    else lines = render(report(snapshot.sessions, s, Date.now() / 1000, width), width, locks, interactive && !env.NO_COLOR)
+    else lines = render(report(snapshot.sessions, s, Date.now() / 1000, width), width, locks, interactive && !env.NO_COLOR, pc)
     if (snapshot.errors) lines.unshift('Skipped unreadable data: ' + snapshot.errors)
     if (!interactive) {
       console.log(lines.join('\n'))
@@ -79,7 +98,20 @@ function watch(target) {
       sid = (eligible.find(x => x.cwd === target.cwd) || (!target.pid || target.resume || target.worktree ? eligible[0] : null))?.sid
     }
     locks = readLocks()
+    if (interactive) pollPc()
     paint()
+  }
+
+  async function pollPc() {
+    const host = locks ? readPcHost() : ''
+    if (!host) { pc = null; return }
+    if (pc?.host !== host) pc = { host, at: 0, offline: false, locks: [] }
+    if (pcReading || Date.now() / 1000 - pc.at < 15) return
+    pcReading = true
+    try {
+      pc = await readPc(host, 8000)
+      paint()
+    } finally { pcReading = false }
   }
 
   if (interactive) {
@@ -108,6 +140,9 @@ function watch(target) {
     })
     stdout.on('resize', paint)
     setInterval(refresh, 5000)
+  } else {
+    const host = readLocks() ? readPcHost() : ''
+    if (host) pc = await readPc(host, 3000)
   }
   refresh()
 }
@@ -116,9 +151,9 @@ if (mode === '--split') {
   try { launch(args) }
   catch { console.error('Could not open a split. Run codex-panel --watch in another pane.') }
 } else if (mode === '--follow') {
-  watch(JSON.parse(Buffer.from(args[0], 'base64url')))
+  await watch(JSON.parse(Buffer.from(args[0], 'base64url')))
 } else if (mode === '--watch' || mode === '--once') {
-  watch({ sid: args[0], cwd: process.cwd(), home })
+  await watch({ sid: args[0], cwd: process.cwd(), home })
 } else {
   console.log('codex-panel [Codex arguments]     Launch Codex with a right split in iTerm2 or tmux\n' +
     'codex-panel --watch [session ID]  Open just the panel in this pane\n' +

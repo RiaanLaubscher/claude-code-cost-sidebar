@@ -88,7 +88,7 @@ The launcher looks for a new CLI session in the starting directory and pins it. 
 
 The panel reads local JSONL files under `$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions` (default `~/.codex`). It refreshes every five seconds, reading appended records and keeping statistics in memory. A turn is one model reply, including intermediate replies during tool use. Today, project and model totals cover all recorded Codex sessions, including subagents, using local calendar days. The session card covers the selected thread. The panel makes no API calls.
 
-The cards use the same renderer as Claude Code. Codex supplies model, effort, context window, input, cached input, output, reasoning, compactions and plan windows. Reasoning is included in output. Plan utilisation and resets appear for the windows Codex reports. The five-hour block requires a five-hour reading. The prompt cache card estimates savings against uncached input. The machine card shows the CLI version and provider. If installed, rlock shows its queue.
+The cards use the same renderer as Claude Code. Codex supplies model, effort, context window, input, cached input, output, reasoning, compactions and plan windows. Reasoning is included in output. Plan utilisation and resets appear for the windows Codex reports. The five-hour block requires a five-hour reading. The prompt cache card estimates savings against uncached input. The machine card shows the CLI version and provider. If installed, [rlock](#rlock) shows what runs and waits on each machine; `--once` waits up to a few seconds for the PC.
 
 Dollar figures estimate equivalent [OpenAI Standard API prices](https://developers.openai.com/api/docs/pricing/) in USD, independent of subscription charges, gateway discounts and speed tiers. [The rate table](codex/usage.mjs) applies long-context rates above 272,000 input tokens for applicable models and estimates explicit cache writes at the 30-minute rate. Unknown models retain token counts, show a warning and contribute no dollars to aggregates.
 
@@ -100,7 +100,7 @@ Run `node --test tests/codex.test.mjs` to check the Codex integration. Remove th
 
 A mod is a Claude Code plugin that draws inside the session. On a Claude Code that loads mods, setup installs the **usage-panel mod** (`mods/usage-panel`), and every new session opens the panel as a sidebar docked to the right of the transcript. Nothing is typed into your terminal, no Accessibility permission is needed and it works in any terminal: Claude Code draws it. Before the mod, the panel was a Ghostty split that a launcher opened by typing keystrokes; that split is still here for older versions (see [The panel](#the-panel)).
 
-Each section is its own card, most specific first: this session, its turns, this Mac, Plan Utilisation, Pauseless Compaction (with Claude Burst), today across your sessions, sessions today, the last 30 days, your projects, and last the rlock queue (who holds each lock and what waits for it; only where `rlock` is installed). The sidebar scrolls, so the lower cards are a scroll away, and each can be hidden or moved. [Reading the sidebar](#reading-the-sidebar) goes through every card.
+Each section is its own card, most specific first: this session, its turns, this Mac, Plan Utilisation, Pauseless Compaction (with Claude Burst), today across your sessions, sessions today, the last 30 days, your projects, and last [rlock](#rlock) (what runs and what waits on each machine; only where `rlock` is installed). The sidebar scrolls, so the lower cards are a scroll away, and each can be hidden or moved. [Reading the sidebar](#reading-the-sidebar) goes through every card.
 
 | Command | |
 |---|---|
@@ -366,6 +366,25 @@ Spend by project folder over 30 days, largest first, each project in a colour of
 
 - `▣ New top project: api-server is 46% of the last 7 days (my-app leads the 30).` The project that leads the last 7 days, with 30% of the spend or more, is not the one that leads the 30. Needs Claude Burst, whose log the 7 days are read from.
 - `◷ Unusual hour: 23:00 averages $0.40/hr, against $5.10 at 10:00.` This session is working at an hour that averages under a tenth of your busiest one.
+
+### rlock
+
+Only where `rlock` is installed. What holds each lock and what waits for it, on this Mac and, where `~/.config/rlock/remote.json` names one, on the PC that rlock sends jobs to:
+
+```text
+rlock  1 running · 1 queued
+Mac  free
+PC   busy · 1 queued
+▶ shop-api/42-checkout  2m05s
+  run-all.sh --shard 2
+#1 shop-web  30s
+  cd shop-web && npm run build
+```
+
+- A job is its project and worktree, how long it has run or waited, and its command under it. Absolute paths are cut to their last part, so a wrapper script shows by name.
+- `without the lock:` names jobs that rlock let run beside the holder. Resources nobody uses are left out, and a lock other than `heavy` is named.
+- The Mac is read every 5 seconds. The PC is read every 15, once for all open Claude Code sessions and only while the card is shown, from the rlock dashboard service (`127.0.0.1:7373`) or, without it, `rlock status -pc`.
+- `offline` means the PC did not answer. `checking…` means there is no reading from the last 45 seconds. Neither shows the PC's earlier jobs.
 
 ## Pauseless compaction, with Claude Burst
 
