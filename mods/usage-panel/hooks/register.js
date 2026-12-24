@@ -30,10 +30,10 @@ const STALE_S = 180 // older than this, the feed has stopped
 const LIMITS_MS = 15000 // the plan's limits: Burst keeps only its last 20 replies
 const EXTRA_MS = 60000 // Burst's slower figures
 const LOCKS_MS = 5000 // rlock's holder and queue: a job starts or finishes without warning
-const PC_MS = 15000
+const PC_SHARED_S = 2.5
 const PC_STALE_S = 45
 const PC_TIMEOUT_MS = 8000
-const PC_KEY = 'rlock-pc'
+const PC_KEY = 'rlock-pc-jobs'
 export const PC_CONFIG = '/.config/rlock/remote.json'
 export const PC_URL = 'http://127.0.0.1:7373/api/worker'
 export const PC_ARGS = ['status', '-pc', '-json']
@@ -83,7 +83,7 @@ let burst = null // { down, mod }: Burst's /api/mod answer; null without Burst
 let burstRaw = ''
 let limits = null // [{ key, util, reset }]: the plan's limits, as Anthropic last reported them
 let extra = null // { saved, secondary, warn, comp, auto }: Burst's slower figures, the percent of its limit it warns at, and this folder's compaction limit
-let locks = null // [{ resource, holder, queue, light }]: rlock status -json; null when rlock is not installed
+let locks = null // [{ resource, holder, beside, queue, light }]: rlock status -json; null when rlock is not installed
 let pc = null
 let pcReading = false
 const warned = {} // limit window and reset time -> the level already toasted
@@ -414,6 +414,7 @@ export function locksOf(json) {
   return rows.filter((r) => r && typeof r.resource === 'string').map((r) => ({
     resource: r.resource,
     holder: r.holder ? job(r.holder) : null,
+    beside: Array.isArray(r.beside) ? r.beside.map(job) : [],
     queue: Array.isArray(r.queue) ? r.queue.map(job) : [],
     light: Array.isArray(r.light) ? r.light.map(job) : [],
   }))
@@ -455,8 +456,12 @@ async function readLocks($) {
   return JSON.stringify(locks) !== before || (locks || []).some(inUse)
 }
 
+function runningIn(l) {
+  return l.holder ? [l.holder, ...l.beside] : l.beside
+}
+
 function inUse(l) {
-  return !!l.holder || l.queue.length > 0 || l.light.length > 0
+  return runningIn(l).length > 0 || l.queue.length > 0 || l.light.length > 0
 }
 
 async function readPc($) {
@@ -477,7 +482,7 @@ async function readPc($) {
     const at = (await $.clock.now()) / 1000
     let next = null
     try { next = await $.store.get(PC_KEY) } catch (err) { next = null }
-    if (!next || next.host !== host || !(Math.abs(at - next.at) < PC_MS / 1000)) {
+    if (!next || next.host !== host || !(Math.abs(at - next.at) < PC_SHARED_S)) {
       next = { at, ...(await pcStatus(host, async () => {
         const r = await $.http.fetch(PC_URL, { timeoutMs: PC_TIMEOUT_MS })
         if (!r.ok) throw new Error('HTTP ' + r.status)
@@ -1630,7 +1635,7 @@ function locksSection(Box, T, locks, pc, W, now) {
   }
   const all = machines.flatMap((m) => m.locks)
   const queued = (ls) => ls.reduce((n, l) => n + l.queue.length, 0)
-  const running = all.reduce((n, l) => n + (l.holder ? 1 : 0) + l.light.length, 0)
+  const running = all.reduce((n, l) => n + runningIn(l).length + l.light.length, 0)
   const totals = [running > 0 && running + ' running', queued(all) > 0 && queued(all) + ' queued'].filter(Boolean).join(' · ')
   const out = [heading(T, 'rlock', totals || (machines.every((m) => m.state === 'known') ? 'all free' : ''))]
   let gap = 0
@@ -1649,7 +1654,7 @@ function locksSection(Box, T, locks, pc, W, now) {
     }
     for (const l of busy) {
       if (l.resource !== 'heavy') out.push(T('lock: ' + l.resource, { dimColor: true, wrap: 'truncate-end' }))
-      if (l.holder) out.push(...jobRows(T, l.holder, '▶', false, W, now))
+      for (const j of runningIn(l)) out.push(...jobRows(T, j, '▶', false, W, now))
       l.queue.forEach((j, i) => out.push(...jobRows(T, j, '#' + (i + 1), true, W, now)))
       if (l.light.length > 0) out.push(T('without the lock: ' + l.light.map((j) => j.worktree || j.project).join(', '), { dimColor: true, wrap: 'truncate-end' }))
     }

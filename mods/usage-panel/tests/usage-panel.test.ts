@@ -1330,7 +1330,7 @@ const RLOCK = JSON.stringify([
 test('rlock status is read into holders and queues; anything else is no rlock', () => {
   const l = locksOf(RLOCK) as any[]
   expect(l.map((x) => x.resource)).toEqual(['claude-md-verify', 'heavy'])
-  expect(l[0]).toEqual({ resource: 'claude-md-verify', holder: null, queue: [], light: [] })
+  expect(l[0]).toEqual({ resource: 'claude-md-verify', holder: null, beside: [], queue: [], light: [] })
   expect(l[1].holder.project).toBe('digivacc-app')
   expect(l[1].queue.map((j: any) => j.project)).toEqual(['new-company', 'party-kinds'])
   expect(l[1].queue[0].command).toBe('. /tmp/a.env && npm ci')
@@ -1417,6 +1417,55 @@ test('a job and a queue on the PC are drawn under the PC, and the Mac shows as f
   })
 })
 
+const BESIDE = [
+  { project: 'shop-web', worktree: '57-menu', command: 'npm test', since: at(40) },
+  { project: 'docs-site', command: 'npm run lint', since: at(10) },
+]
+
+test('jobs that run beside the first one are listed under it and counted', async ($, on) => {
+  await withRlock({}, async () => {
+    const clock = stubs(on, [doc()])
+    service(on, () => pcAnswer({ resources: [{ ...PC_LOCKS[1], beside: BESIDE }] }))
+    await start($)
+    await clock.advance(10)
+    expect(await rlockCard($)).toEqual([
+      'rlock  4 running · 1 queued',
+      'Mac  free',
+      'PC   busy · 1 queued',
+      '▶ shop-api/42-checkout  2m05s',
+      '  run-all.sh',
+      '▶ shop-web/57-menu  40s',
+      '  npm test',
+      '▶ docs-site  10s',
+      '  npm run lint',
+      '#1 shop-web  30s',
+      '  cd shop-web && npm run build',
+      'without the lock: linter',
+    ])
+  })
+})
+
+test('a job that outlives the one it ran beside is still drawn', async ($, on) => {
+  await withRlock({}, async () => {
+    const clock = stubs(on, [doc()])
+    service(on, () => pcAnswer({ resources: [{ resource: 'heavy', beside: [BESIDE[0]], queue: [], light: [] }] }))
+    await start($)
+    await clock.advance(10)
+    expect(await rlockCard($)).toEqual(['rlock  1 running', 'Mac  free', 'PC   busy', '▶ shop-web/57-menu  40s', '  npm test'])
+  })
+})
+
+test('a reading shared by a session with an older panel, which lacks those jobs, is not used', async ($, on) => {
+  await withRlock({}, async () => {
+    const store: Record<string, any> = { 'rlock-pc': { at: NOW, host: 'build-pc', offline: false, locks: [{ resource: 'heavy', holder: null, queue: [], light: [] }] } }
+    const clock = stubs(on, [doc()], [], store)
+    service(on, () => pcAnswer({ resources: [{ ...PC_LOCKS[1], beside: BESIDE }] }))
+    await start($)
+    await clock.advance(10)
+    expect((await rlockCard($))!.join()).toContain('shop-web/57-menu')
+  })
+})
+
 test('with both machines busy each job is under its own machine', async ($, on) => {
   await withRlock({ mac: MAC_BUSY }, async () => {
     const clock = stubs(on, [doc()])
@@ -1469,7 +1518,7 @@ test('without the rlock service the PC is asked over the command line, and a fai
   })
 })
 
-test('the PC is asked every 15 seconds, and not while another session has just asked', async ($, on) => {
+test('the PC is asked every 5 seconds, and not while another session has just asked', async ($, on) => {
   await withRlock({}, async () => {
     const store: Record<string, any> = {}
     const clock = stubs(on, [doc()], [], store)
@@ -1477,14 +1526,27 @@ test('the PC is asked every 15 seconds, and not while another session has just a
     await start($)
     await clock.advance(10)
     expect(asked).toEqual(['http://127.0.0.1:7373/api/worker'])
-    await clock.advance(10_000)
-    expect(asked.length).toBe(1)
-    await clock.advance(10_000)
+    await clock.advance(5000)
     expect(asked.length).toBe(2)
-    store['rlock-pc'] = { at: NOW + 34, host: 'build-pc', offline: false, locks: [] }
-    await clock.advance(15_000)
-    expect(asked.length).toBe(2)
+    await clock.advance(5000)
+    expect(asked.length).toBe(3)
+    store['rlock-pc-jobs'] = { at: NOW + 14, host: 'build-pc', offline: false, locks: [] }
+    await clock.advance(5000)
+    expect(asked.length).toBe(3)
     expect((await rlockCard($))!.at(-1)).toBe('PC   free')
+  })
+})
+
+test('a reading that came a little late does not make the next one wait another 5 seconds', async ($, on) => {
+  await withRlock({}, async () => {
+    const store: Record<string, any> = {}
+    const clock = stubs(on, [doc()], [], store)
+    const asked = service(on, () => pcAnswer())
+    await start($)
+    await clock.advance(10)
+    store['rlock-pc-jobs'] = { ...store['rlock-pc-jobs'], at: NOW + 0.3 }
+    await clock.advance(5000)
+    expect(asked.length).toBe(2)
   })
 })
 

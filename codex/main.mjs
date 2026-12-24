@@ -106,7 +106,7 @@ async function watch(target) {
     const host = locks ? readPcHost() : ''
     if (!host) { pc = null; return }
     if (pc?.host !== host) pc = { host, at: 0, offline: false, locks: [] }
-    if (pcReading || Date.now() / 1000 - pc.at < 15) return
+    if (pcReading) return
     pcReading = true
     try {
       pc = await readPc(host, 8000)

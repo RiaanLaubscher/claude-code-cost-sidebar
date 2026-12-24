@@ -372,18 +372,21 @@ Spend by project folder over 30 days, largest first, each project in a colour of
 Only where `rlock` is installed. What holds each lock and what waits for it, on this Mac and, where `~/.config/rlock/remote.json` names one, on the PC that rlock sends jobs to:
 
 ```text
-rlock  1 running · 1 queued
+rlock  2 running · 1 queued
 Mac  free
 PC   busy · 1 queued
 ▶ shop-api/42-checkout  2m05s
   run-all.sh --shard 2
+▶ docs-site  40s
+  npm run lint
 #1 shop-web  30s
   cd shop-web && npm run build
 ```
 
 - A job is its project and worktree, how long it has run or waited, and its command under it. Absolute paths are cut to their last part, so a wrapper script shows by name.
-- `without the lock:` names jobs that rlock let run beside the holder. Resources nobody uses are left out, and a lock other than `heavy` is named.
-- The Mac is read every 5 seconds. The PC is read every 15, once for all open Claude Code sessions and only while the card is shown, from the rlock dashboard service (`127.0.0.1:7373`) or, without it, `rlock status -pc`.
+- Every running job has a `▶`. When rlock lets more than one run at a time, the one that holds the lock is first.
+- `without the lock:` names small jobs that rlock let skip the queue. Resources nobody uses are left out, and a lock other than `heavy` is named.
+- The Mac and the PC are read every 5 seconds. The PC is only read while the card is shown, and open Claude Code sessions share readings, so a change there can take a few seconds more to appear. It is read from the rlock dashboard service (`127.0.0.1:7373`) or, without it, `rlock status -pc`.
 - `offline` means the PC did not answer. `checking…` means there is no reading from the last 45 seconds. Neither shows the PC's earlier jobs.
 
 ## Pauseless compaction, with Claude Burst
