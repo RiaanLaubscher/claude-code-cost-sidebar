@@ -9893,6 +9893,45 @@ CCUSAGE_CACHE_DIR="$HOME/.cache/ccusage-panel-cache"
 HOOK_CACHE_TTL=120
 mkdir -p "$CCUSAGE_CACHE_DIR" 2>/dev/null
 
+DAILY_WINDOW_DAYS=14
+since7=$(date -v-7d +%Y%m%d 2>/dev/null || date -d '7 days ago' +%Y%m%d)
+since_day=$(date -v-"$(( DAILY_WINDOW_DAYS - 1 ))"d +%Y%m%d 2>/dev/null \
+  || date -d "$(( DAILY_WINDOW_DAYS - 1 )) days ago" +%Y%m%d)
+# Scoped to Claude Code, like the panel's own queries. Unscoped, `ccusage
+# session` covers every detected agent CLI, so the 7-day average this hook
+# alerts against was diluted by OpenCode and anything else installed -- and
+# an alert threshold computed from the wrong denominator fires at the wrong
+# time, in a hook whose per-session throttle then eats the real crossing.
+cache_args="claude session --json --since $since7 --offline"
+daily_args="claude daily --json --since $since_day --offline"
+
+report_file() { # $1 = ccusage arguments
+  printf '%s/%s.json' "$CCUSAGE_CACHE_DIR" "$(printf '%s' "$1" | shasum -a 256 | cut -c1-16)"
+}
+cache_file=$(report_file "$cache_args")
+daily_file=$(report_file "$daily_args")
+
+younger_than() { # $1 = path, $2 = seconds
+  local mtime
+  mtime=$(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null) || return 1
+  (( $(date +%s) - mtime < $2 ))
+}
+
+fetch_report() { # $1 = file, $2 = its key, $3 = jq filter, $4 = ccusage arguments
+  local json
+  # shellcheck disable=SC2086
+  json=$(ccusage $4 2>/dev/null | jq -c "$3" 2>/dev/null)
+  if [ -n "$json" ] && jq -e "$2" >/dev/null 2>&1 <<<"$json"; then
+    printf '%s' "$json" > "$1.$$.tmp" 2>/dev/null && mv "$1.$$.tmp" "$1" 2>/dev/null
+  fi
+}
+fetch_sessions() {
+  fetch_report "$cache_file" .session '{session: (.sessions // .session // [])}' "$cache_args"
+}
+fetch_daily() {
+  fetch_report "$daily_file" .daily '{daily: (.daily // .dailies // [])}' "$daily_args"
+}
+
 # ---- today's spend, against two control limits ----------------------------
 #
 # The session rule above cannot see this case at all. It compares ONE session
@@ -9924,7 +9963,6 @@ mkdir -p "$CCUSAGE_CACHE_DIR" 2>/dev/null
 # Both limits are reported by check-panel-status.sh rather than left
 # implicit, because sd here is about the size of the mean and a threshold
 # nobody can see is one nobody can tell has stopped being reachable.
-DAILY_WINDOW_DAYS=14
 DAILY_SIGMA_ACTUAL=3     # on spend already incurred
 DAILY_SIGMA_PROJECTED=2  # on the end-of-day projection
 MIN_DAILY_ALERT=15.00    # never alert below this, whatever the sigma says
@@ -9975,29 +10013,8 @@ proj_available=0
 # the very numbers the alerts are gated on -- two implementations of one
 # statistic is how the number on screen stops being the number in force.
 compute_daily_stats() {
-  local since_day daily_args daily_key daily_file daily_json daily_mtime daily_stats
-  local hour proj_out
-  since_day=$(date -v-"$(( DAILY_WINDOW_DAYS - 1 ))"d +%Y%m%d 2>/dev/null \
-    || date -d "$(( DAILY_WINDOW_DAYS - 1 )) days ago" +%Y%m%d)
-  daily_args="claude daily --json --since $since_day --offline"
-  daily_key=$(printf '%s' "$daily_args" | shasum -a 256 | cut -c1-16)
-  daily_file="$CCUSAGE_CACHE_DIR/$daily_key.json"
-
-  daily_json=""
-  if [ -f "$daily_file" ]; then
-    daily_mtime=$(stat -f %m "$daily_file" 2>/dev/null || stat -c %Y "$daily_file" 2>/dev/null || echo 0)
-    if (( $(date +%s) - daily_mtime < HOOK_CACHE_TTL )); then
-      daily_json=$(cat "$daily_file" 2>/dev/null)
-    fi
-  fi
-  if [ -z "$daily_json" ]; then
-    daily_json=$(ccusage claude daily --json --since "$since_day" --offline 2>/dev/null \
-      | jq -c '{daily: (.daily // .dailies // [])}' 2>/dev/null)
-    if [ -n "$daily_json" ] && jq -e '.daily' >/dev/null 2>&1 <<<"$daily_json"; then
-      printf '%s' "$daily_json" > "$daily_file.$$.tmp" 2>/dev/null &&
-        mv "$daily_file.$$.tmp" "$daily_file" 2>/dev/null
-    fi
-  fi
+  local daily_json daily_stats hour proj_out
+  daily_json=$(cat "$daily_file" 2>/dev/null)
 
   # Today is excluded from the statistics it is being judged against, for
   # the same reason the session baseline now excludes the current session --
@@ -10093,6 +10110,7 @@ daily_projected_over_limit() {
 # its mean is exactly the kind of threshold that quietly stops being
 # reachable, which is the whole reason it is worth printing at all.
 if [ "${1:-}" = "--report" ]; then
+  younger_than "$daily_file" "$HOOK_CACHE_TTL" || fetch_daily
   compute_daily_stats
   printf 'window:      %s day(s) worked in the last %s, minimum %s\n' \
     "$daily_n" "$DAILY_WINDOW_DAYS" "$MIN_DAILY_SAMPLE"
@@ -10131,6 +10149,25 @@ if [ "${1:-}" = "--report" ]; then
   exit 0
 fi
 
+daily_alerts_spent() {
+  [ -d "$daily_claim_actual" ] && [ -d "$daily_claim_projected" ]
+}
+sessions_due() { ! younger_than "$cache_file" "$HOOK_CACHE_TTL"; }
+daily_due() { ! daily_alerts_spent && ! younger_than "$daily_file" "$HOOK_CACHE_TTL"; }
+
+refresh_lock="$CCUSAGE_CACHE_DIR/cost-alert-refresh.lock"
+if [ "${1:-}" = "--refresh" ]; then
+  if ! mkdir "$refresh_lock" 2>/dev/null; then
+    younger_than "$refresh_lock" 120 && exit 0
+    rmdir "$refresh_lock" 2>/dev/null
+    mkdir "$refresh_lock" 2>/dev/null || exit 0
+  fi
+  trap 'rmdir "$refresh_lock" 2>/dev/null' EXIT
+  sessions_due && fetch_sessions
+  daily_due && fetch_daily
+  exit 0
+fi
+
 # Claude Code passes this hook's own session_id on stdin as JSON (the
 # UserPromptSubmit payload), read that instead of guessing "most recently
 # modified transcript file" via `ls -t ~/.claude/projects/*/*.jsonl`, which
@@ -10143,61 +10180,20 @@ session_id=$(jq -r '.session_id // empty' <<<"$hook_input" 2>/dev/null)
 hook_cwd=$(jq -r '.cwd // empty' <<<"$hook_input" 2>/dev/null)
 state_file="$STATE_DIR/$session_id.json"
 
-# This hook runs on EVERY prompt submit, and each `ccusage` invocation
-# parses every transcript under ~/.claude/projects (hundreds of MB) to answer
-# -- so the two uncached calls that used to live here cost a full
-# double corpus scan per prompt, on the interactive path, inside a 5s
-# timeout. Worse, the second was pure waste: `session --json -i <sid>`
-# returns the same all-time `.totalCost` for that session that the FIRST
-# call's payload already lists under `.session[] | select(.period==<sid>)`
-# (verified identical across every active session). One call now answers
-# both questions.
+# Every ccusage run reads every transcript under ~/.claude/projects, whatever
+# --since says: 8.1 and 6.7 seconds for the two reports here, against 9.7GB
+# on 2026-12-27. Run on the prompt, they held it until the hook timed out,
+# which lost the alert as well. So the prompt only ever reads the saved
+# reports, and starts a separate --refresh when they are over HOOK_CACHE_TTL
+# old, one at a time across every window. The figures are therefore one
+# refresh behind, and spend only grows within a day, so an alert can come a
+# prompt late but not early.
 #
-# What remains is cached in ccusage-panel.sh's cache directory using that
-# script's exact key scheme -- sha256 of the argument string, first 16
-# chars -- so this is the same cache entry the panel's own 7-day-average
-# call writes. Whenever a panel is open the hook pays nothing at all; when
-# none is, the hook populates it for the panel instead. Deliberately NOT
-# keyed on transcript mtime like the panel's per-session cache: a prompt
-# submit always follows a transcript write, so an mtime key would miss
-# every single time and cache nothing.
-#
-# The TTL is generous because of what this value is FOR: a 7-day rolling
-# average moves imperceptibly minute to minute, and it only ever gates a
-# >2x escalation alert above a $5 floor. Staleness here cannot change an
-# alert decision that a fresh read would not also have made.
-
-since7=$(date -v-7d +%Y%m%d 2>/dev/null || date -d '7 days ago' +%Y%m%d)
-
-# Scoped to Claude Code, like the panel's own queries. Unscoped, `ccusage
-# session` covers every detected agent CLI, so the 7-day average this hook
-# alerts against was diluted by OpenCode and anything else installed -- and
-# an alert threshold computed from the wrong denominator fires at the wrong
-# time, in a hook whose per-session throttle then eats the real crossing.
-cache_args="claude session --json --since $since7 --offline"
-cache_key=$(printf '%s' "$cache_args" | shasum -a 256 | cut -c1-16)
-cache_file="$CCUSAGE_CACHE_DIR/$cache_key.json"
-
-sessions_json=""
-if [ -f "$cache_file" ]; then
-  cache_mtime=$(stat -f %m "$cache_file" 2>/dev/null || stat -c %Y "$cache_file" 2>/dev/null || echo 0)
-  if (( $(date +%s) - cache_mtime < HOOK_CACHE_TTL )); then
-    sessions_json=$(cat "$cache_file" 2>/dev/null)
-  fi
+# The saved reports are this hook's own, not the panel's: check H says why.
+if sessions_due || daily_due; then
+  ( bash "${BASH_SOURCE[0]}" --refresh </dev/null >/dev/null 2>&1 & )
 fi
-if [ -z "$sessions_json" ]; then
-  # `claude session` nests under `.sessions`; normalised to the `.session`
-  # this file and the panel both read. Same adapter, same reason, as
-  # ccusage-panel.sh's all_sessions().
-  sessions_json=$(ccusage claude session --json --since "$since7" --offline 2>/dev/null \
-    | jq -c '{session: (.sessions // .session // [])}' 2>/dev/null)
-  # Only a parseable payload is cached -- writing an empty or truncated
-  # result would poison the panel's cache too, since they share this file.
-  if [ -n "$sessions_json" ] && jq -e '.session' >/dev/null 2>&1 <<<"$sessions_json"; then
-    printf '%s' "$sessions_json" > "$cache_file.$$.tmp" 2>/dev/null &&
-      mv "$cache_file.$$.tmp" "$cache_file" 2>/dev/null
-  fi
-fi
+sessions_json=$(cat "$cache_file" 2>/dev/null)
 
 # The current session is excluded from its own baseline. It was not, and
 # that is self-defeating in exactly the case the alert exists for: a runaway
@@ -10233,9 +10229,7 @@ fi
 
 alert_daily=0
 alert_badday=0
-# Skip the query entirely once BOTH of today's alerts are spent -- that is
-# what bounds the cost of a second corpus scan on the interactive path.
-if [ ! -d "$daily_claim_actual" ] || [ ! -d "$daily_claim_projected" ]; then
+if ! daily_alerts_spent; then
   compute_daily_stats
   # Claim before saying anything: if another window got there first, mkdir
   # fails and this one stays quiet.
@@ -10267,6 +10261,7 @@ if [ -f "$state_file" ]; then
   prev_tier=$(jq -r '.tier // "normal"' "$state_file" 2>/dev/null)
   prev_launch_line=$(jq -r '.launch_line // ""' "$state_file" 2>/dev/null)
 fi
+[ -z "$sessions_json" ] && tier="$prev_tier"
 
 severity() { case "$1" in normal) echo 0 ;; yellow) echo 1 ;; red) echo 2 ;; purple) echo 3 ;; *) echo 0 ;; esac; }
 
