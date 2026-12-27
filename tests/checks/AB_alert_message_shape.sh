@@ -38,6 +38,7 @@ check_AB_alert_message_shape() {
   # The phone push is check AC's subject. Opted out here (silently, by
   # design) so this check reads the alert lines and not the operator notice
   # an unconfigured push would legitimately add.
+  bash "$hook" --refresh </dev/null
   local out
   out=$(TERM_PROGRAM=ghostty CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<< '{"session_id":"SID-AB"}')
   assert_ne "the hook fires on a red session" "" "$out"

@@ -35,6 +35,7 @@ STUB
   # ---- credentials missing -------------------------------------------------
   # The one case the operator must be told about, because every other symptom
   # of it is silence. It is surfaced in the chat line, which still works.
+  bash "$hook" --refresh </dev/null
   local out_nocreds
   out_nocreds=$(PATH="$bin:$PATH" TERM_PROGRAM=ghostty bash "$hook" <<<"$payload")
   assert_contains "missing creds are announced in the chat line" \

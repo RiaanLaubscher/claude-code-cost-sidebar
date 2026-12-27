@@ -18,6 +18,7 @@ check_AS_alert_options() {
   # $20.00 against sessions averaging $8.20: 2.4x, RED (see check AB).
   printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6},{"period":"SID-AS","totalCost":20.00}]}' \
     > "$CCUSAGE_FIXTURE_DIR/session.json"
+  bash "$hook" --refresh </dev/null
   run() { # $1 = session id suffix; a fresh id so throttling never answers
     rm -rf "$HOME/.cache/claude-cost-alert-state"
     TERM_PROGRAM=Apple_Terminal CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<< '{"session_id":"SID-AS"}' 2>/dev/null

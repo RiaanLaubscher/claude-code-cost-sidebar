@@ -49,6 +49,7 @@ STUB
   # 14 prior days at 100/110/120 -> mean ~110, sd ~8, so the limit sits near
   # $135. $900 is unambiguously over it.
   local out
+  PATH="$bin:$PATH" AD_TODAY=900 bash "$hook" --refresh </dev/null
   out=$(PATH="$bin:$PATH" AD_TODAY=900 TERM_PROGRAM=ghostty \
         CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<"$payload")
   local msg; msg=$(jq -r '.systemMessage' <<<"$out")
@@ -65,6 +66,7 @@ STUB
   # each run this hook on every prompt, and N pushes of one day's alert is
   # how a useful alert becomes a muted one.
   local out2
+  PATH="$bin:$PATH" AD_TODAY=900 bash "$hook" --refresh </dev/null
   out2=$(PATH="$bin:$PATH" AD_TODAY=900 TERM_PROGRAM=ghostty \
          CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<'{"session_id":"SID-AD-OTHER","cwd":"/tmp/proj"}')
   assert_eq "a second window the same day says nothing" "" "$out2"
@@ -75,6 +77,7 @@ STUB
   sandbox_new AD2
   mkdir -p "$bin"
   local out3
+  PATH="$bin:$PATH" AD_TODAY=115 bash "$hook" --refresh </dev/null
   out3=$(PATH="$bin:$PATH" AD_TODAY=115 TERM_PROGRAM=ghostty \
          CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<"$payload")
   assert_eq "an ordinary day is silent" "" "$out3"
@@ -120,6 +123,7 @@ esac
 STUB2
   chmod +x "$bin/ccusage"
   local out4 rep4
+  PATH="$bin:$PATH" bash "$hook" --refresh </dev/null
   out4=$(PATH="$bin:$PATH" TERM_PROGRAM=ghostty CLAUDE_COST_ALERT_TELEGRAM=0 \
          bash "$hook" <<<"$payload")
   assert_eq "three prior days raise no alert, however large today is" "" "$out4"
@@ -208,6 +212,7 @@ json.dump({"limits": [{"key": "5h", "util": 0.42, "reset": now + 7200},
 LIMITS
 
   local out5
+  PATH="$bin:$PATH" AD_TODAY="$spend_needed" bash "$hook" --refresh </dev/null
   out5=$(PATH="$bin:$PATH" AD_TODAY="$spend_needed" TERM_PROGRAM=ghostty \
          CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<"$payload")
   local msg5; msg5=$(jq -r '.systemMessage' <<<"$out5")
@@ -246,6 +251,7 @@ LIMITS
   # must still be able to fire even though the early one already did.
   local out6
   rm -rf "$HOME/.cache/ccusage-panel-cache"
+  PATH="$bin:$PATH" AD_TODAY=900 bash "$hook" --refresh </dev/null
   out6=$(PATH="$bin:$PATH" AD_TODAY=900 TERM_PROGRAM=ghostty \
          CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<"$payload")
   assert_contains "the runaway alert still fires after the early one" \
@@ -261,6 +267,7 @@ json.dump({"generatedAt": 0, "windowDays": 14, "buckets": buckets}, open(sys.arg
 BUCKETS2
   local out7
   rm -rf "$HOME/.cache/ccusage-panel-cache"
+  PATH="$bin:$PATH" AD_TODAY=30 bash "$hook" --refresh </dev/null
   out7=$(PATH="$bin:$PATH" AD_TODAY=30 TERM_PROGRAM=ghostty \
          CLAUDE_COST_ALERT_TELEGRAM=0 bash "$hook" <<<"$payload")
   assert_eq "a quiet day stays quiet with a projection available" "" "$out7"
