@@ -32,7 +32,7 @@ check_AB_alert_message_shape() {
   # the divisor is $8.20. Included, it would be $11.15 and this session would
   # come out at 1.8x -- yellow, and the hook is deliberately silent on yellow.
   # Getting that wrong does not misreport the alert, it deletes it.
-  printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6},{"period":"SID-AB","totalCost":20.00}]}' \
+  printf '%s\n' '{"sessions":[{"sessionId":"S1","totalCost":8.0},{"sessionId":"S2","totalCost":8.0},{"sessionId":"S3","totalCost":8.6},{"sessionId":"SID-AB","totalCost":20.00}]}' \
     > "$CCUSAGE_FIXTURE_DIR/session.json"
 
   # The phone push is check AC's subject. Opted out here (silently, by

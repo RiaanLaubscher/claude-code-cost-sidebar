@@ -16,7 +16,7 @@ sub="\$1"; [ "\$sub" = claude ] && sub="\$2"
 echo "\$sub" >> "$calls"
 n=0; while [ ! -f "$gate" ] && [ \$n -lt 150 ]; do sleep 0.1; n=\$((n+1)); done
 case "\$sub" in
-  session) printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6},{"period":"SID-BV","totalCost":42.13}]}' ;;
+  session) printf '%s\n' '{"sessions":[{"sessionId":"S1","totalCost":8.0},{"sessionId":"S2","totalCost":8.0},{"sessionId":"S3","totalCost":8.6},{"sessionId":"SID-BV","totalCost":42.13}]}' ;;
   daily) printf '%s\n' '{"daily":[]}' ;;
 esac
 STUB

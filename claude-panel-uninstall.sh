@@ -98,7 +98,8 @@ HOOKS_FILTER='
   def strip:
     map(.hooks = [(.hooks // [])[] | select(.command != $a and .command != $s)])
     | map(select((.hooks | length) > 0));
-  if (.hooks | type) == "object" then
+  (if (.statusLine | type) == "object" and .statusLine.command == $l then del(.statusLine) else . end)
+  | if (.hooks | type) == "object" then
     .hooks |= (with_entries(.value |= strip) | with_entries(select((.value | length) > 0)))
     | if (.hooks | length) == 0 then del(.hooks) else . end
   else . end'
@@ -108,10 +109,10 @@ if [ -f "$SETTINGS" ]; then
   else
     new="$(mktemp)"
     if jq --arg a "~/.local/bin/claude-cost-alert-check.sh" --arg s "~/.local/bin/claude-panel-session-hook.sh" \
-         "$HOOKS_FILTER" "$SETTINGS" > "$new" 2>/dev/null; then
+         --arg l "~/.local/bin/claude-statusline.sh" "$HOOKS_FILTER" "$SETTINGS" > "$new" 2>/dev/null; then
       if ! jq -e --slurpfile b "$new" '. == $b[0]' "$SETTINGS" >/dev/null 2>&1; then
         CHANGED=1
-        say "remove the panel's SessionStart and UserPromptSubmit hooks from ~/.claude/settings.json (backup ~/.claude/settings.json.bak-ccusage-uninstall-$TS)"
+        say "remove the panel's SessionStart and UserPromptSubmit hooks and status line from ~/.claude/settings.json (backup ~/.claude/settings.json.bak-ccusage-uninstall-$TS)"
         if [ "$DRY" = 0 ]; then
           cp "$SETTINGS" "$SETTINGS.bak-ccusage-uninstall-$TS" && cat "$new" > "$SETTINGS" \
             || fail "could not edit ~/.claude/settings.json"
@@ -122,6 +123,10 @@ if [ -f "$SETTINGS" ]; then
     fi
     rm -f "$new"
   fi
+fi
+
+if [ "$DRY" = 1 ] || ! grep -qs 'claude-statusline\.sh' "$SETTINGS"; then
+  remove_path "$BIN/claude-statusline.sh" "~/.local/bin/claude-statusline.sh"
 fi
 
 # --- ~/.local/bin/ghostty-claude-launcher patch --------------------------
@@ -154,7 +159,7 @@ if [ -f "$GCL" ] && grep -qE 'claude-panel-launch\.sh|PANEL_RC_ARGS|PANEL_BYPASS
     $0 == "PANEL_RC_ARGS=()" { next }
     index($0, "rc_opt=\"$(grep -E '"'"'^CLAUDE_PANEL_REMOTE_CONTROL='"'"'") == 1 { next }
     index($0, "rc_opt=\"$(printf '"'"'%s'"'"' \"${rc_opt#*=}\"") == 1 { next }
-    index($0, "case \"$rc_opt\" in true|1|yes|on) PANEL_RC_ARGS=(--remote-control) ;; esac") == 1 { next }
+    index($0, "case \"$rc_opt\" in true|1|yes|on) PANEL_RC_ARGS=(--remote-control") == 1 { next }
     {
       gsub(/ "\$\{PANEL_RC_ARGS\[@\]\}"/, "")
       gsub(/ "\$\{PANEL_BYPASS_ARGS\[@\]\}"/, bpflag ? " --dangerously-skip-permissions" : "")

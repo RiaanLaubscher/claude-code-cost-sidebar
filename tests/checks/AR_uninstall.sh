@@ -24,7 +24,11 @@ check_AR_uninstall() {
   local mine='{"model":"opus","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/mine.sh"}]}]}}'
   printf '%s\n' "$mine" | jq --arg s "~/.local/bin/claude-panel-session-hook.sh" --arg a "~/.local/bin/claude-cost-alert-check.sh" '
     .hooks.SessionStart += [{"hooks":[{"type":"command","command":$s,"timeout":5}]}]
-    | .hooks.UserPromptSubmit = [{"hooks":[{"type":"command","command":$a,"timeout":5}]}]' > "$HOME/.claude/settings.json"
+    | .hooks.UserPromptSubmit = [{"hooks":[{"type":"command","command":$a,"timeout":5}]}]
+    | .statusLine = {"type":"command","command":"~/.local/bin/claude-statusline.sh","padding":0}' > "$HOME/.claude/settings.json"
+  local rc_line
+  rc_line=$(grep -m1 '^case "\$rc_opt" in' "$HERE/../claude-panel-setup.sh")
+  assert_contains "setup's Remote Control line found" "claude-panel-rc-name" "$rc_line"
 
   printf '%s\n' '#!/bin/bash' 'cd "$1"' '# caffeinate -i keeps the Mac awake.' \
     'caffeinate -i "$CLAUDE" --dangerously-skip-permissions' > "$SBX/gcl.orig"
@@ -36,7 +40,7 @@ check_AR_uninstall() {
       '# CLAUDE_PANEL_REMOTE_CONTROL (claude-panel options)' 'PANEL_RC_ARGS=()' \
       "rc_opt=\"\$(grep -E '^CLAUDE_PANEL_REMOTE_CONTROL=' \"\$HOME/.config/claude-panel/options\" 2>/dev/null | tail -1)\"" \
       "rc_opt=\"\$(printf '%s' \"\${rc_opt#*=}\" | tr -d \"\\\"' \" | tr '[:upper:]' '[:lower:]')\"" \
-      'case "$rc_opt" in true|1|yes|on) PANEL_RC_ARGS=(--remote-control) ;; esac' \
+      "$rc_line" \
       '# CLAUDE_PANEL_BYPASS_PERMISSIONS (claude-panel options)' 'PANEL_BYPASS_ARGS=(--dangerously-skip-permissions)' \
       "bp_opt=\"\$(grep -E '^CLAUDE_PANEL_BYPASS_PERMISSIONS=' \"\$HOME/.config/claude-panel/options\" 2>/dev/null | tail -1)\"" \
       'case "$bp_opt" in' '  true|1|yes|on) PANEL_BYPASS_ARGS=(--dangerously-skip-permissions) ;;' '  false|0|no|off) PANEL_BYPASS_ARGS=() ;;' 'esac' \
@@ -55,7 +59,7 @@ check_AR_uninstall() {
   # uninstaller then removes a plain file, as it would on a real install.
   local f
   for f in ccusage-panel.sh claude-panel-launch.sh claude-panel-keyblock claude-panel-overlay claude-panel-keysend \
-           claude-panel-session-hook.sh claude-cost-alert-check.sh claude-day-projection.sh; do
+           claude-panel-session-hook.sh claude-cost-alert-check.sh claude-day-projection.sh claude-statusline.sh; do
     rm -f "$bin/$f"
     printf 'x\n' > "$bin/$f"
   done
@@ -76,7 +80,7 @@ check_AR_uninstall() {
   out=$(bash "$u" 2>&1); rc=$?
   assert_eq "uninstall exits 0" "0" "$rc"
   for f in ccusage-panel.sh claude-panel-launch.sh claude-panel-keyblock claude-panel-overlay claude-panel-keysend \
-           claude-panel-session-hook.sh claude-cost-alert-check.sh claude-day-projection.sh; do
+           claude-panel-session-hook.sh claude-cost-alert-check.sh claude-day-projection.sh claude-statusline.sh; do
     assert_eq "$f removed" "gone" "$([ -e "$bin/$f" ] && echo present || echo gone)"
   done
   assert_eq "~/.zshrc is back to the user's own lines" "$(cat "$SBX/zshrc.orig")" "$(cat "$HOME/.zshrc")"
@@ -100,4 +104,9 @@ check_AR_uninstall() {
   out=$(bash "$u" 2>&1)
   assert_eq "a block with no end marker is left as-is" "2" "$(wc -l < "$HOME/.zshrc" | tr -d ' ')"
   assert_contains "and it warns" "no end marker" "$out"
+
+  local own='{"statusLine":{"type":"command","command":"~/mine-status.sh"}}'
+  printf '%s\n' "$own" > "$HOME/.claude/settings.json"
+  bash "$u" >/dev/null 2>&1
+  assert_eq "a status line of the user's own is kept" "$own" "$(cat "$HOME/.claude/settings.json")"
 }

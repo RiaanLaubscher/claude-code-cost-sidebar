@@ -109,7 +109,7 @@ fi
 
 # The marketplace is this checkout; adding it again is a no-op.
 if ! "$CLAUDE" plugin marketplace list 2>/dev/null | grep -qE '❯ ccusage-panel$'; then
-  "$CLAUDE" plugin marketplace add "$ROOT" >/dev/null 2>&1 || { warn "could not add the marketplace in $ROOT"; exit 0; }
+  "$CLAUDE" plugin marketplace add "$ROOT" >/dev/null 2>&1 || { warn "could not add the marketplace in $ROOT"; (( moved )) && rm -f "$MARKER"; exit 0; }
 else
   "$CLAUDE" plugin marketplace update ccusage-panel >/dev/null 2>&1
 fi
@@ -118,6 +118,7 @@ if [[ -n "$current" ]]; then
 fi
 if ! "$CLAUDE" plugin install "$PLUGIN" >/dev/null 2>&1; then
   warn "install failed; run: claude plugin install $PLUGIN"
+  rm -f "$MARKER"
   exit 0
 fi
 now="$(installed_path)"

@@ -31,7 +31,7 @@ check_AD_daily_control_limit() {
 #!/usr/bin/env bash
 sub="$1"; [ "$sub" = claude ] && sub="$2"
 case "$sub" in
-  session) printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6}]}' ;;
+  session) printf '%s\n' '{"sessions":[{"sessionId":"S1","totalCost":8.0},{"sessionId":"S2","totalCost":8.0},{"sessionId":"S3","totalCost":8.6}]}' ;;
   daily)   python3 -c '
 import json, datetime, os
 today = datetime.date.today()

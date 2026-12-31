@@ -41,4 +41,20 @@ check_AY_launcher_bypass() {
   (GCL="$GCL" GCL_PIN_LINE="$pin" bash "$step") >/dev/null
   rm -f "$f"
   assert_eq "no flag before, none without a key" "claude --session-id s1" "$(PATH="$stub:$PATH" bash "$GCL")"
+
+  local patch="$SBX/patch-step.sh"
+  awk '/^GCL="\$BIN_DIR\/ghostty-claude-launcher"$/{on=1} /^# CLAUDE_PANEL_REMOTE_CONTROL for the Finder launch path/{on=0} on' "$setup" > "$patch"
+  assert_contains "setup has the launcher patch step" 'GCL_EOF' "$(cat "$patch")"
+
+  printf '#!/bin/bash\nCLAUDE=claude\n# keeps the Mac awake\ncaffeinate -i "$CLAUDE"\n' > "$GCL"
+  (BIN_DIR="$bin" bash "$patch") >/dev/null 2>&1
+  local patched; patched=$(cat "$GCL")
+
+  rm -f "$GCL" "$GCL".bak-ccusage-*
+  printf '#!/bin/bash\nCLAUDE=claude\n# keeps the Mac awake\ncaffeinate -i "$CLAUDE"' > "$GCL"
+  cp "$GCL" "$SBX/gcl.noeol"
+  (BIN_DIR="$bin" bash "$patch") >/dev/null 2>&1
+  assert_eq "no final newline: the launch line is kept and pinned" 'caffeinate -i "$CLAUDE" --session-id "$PIN_SID"' "$(tail -1 "$GCL")"
+  assert_eq "no final newline: patched as with one" "$patched" "$(cat "$GCL")"
+  assert_eq "the launcher is backed up first" "$(cksum < "$SBX/gcl.noeol")" "$(cat "$GCL".bak-ccusage-* 2>/dev/null | cksum)"
 }

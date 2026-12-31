@@ -4,8 +4,10 @@
 # piece independently, safe to run repeatedly or when nothing was installed.
 #
 # What this undoes:
+#   - the usage-panel mod (the sidebar inside Claude Code)
 #   - the preexec autolaunch hook in ~/.zshrc
-#   - the UserPromptSubmit cost-alert hook in ~/.claude/settings.json
+#   - the UserPromptSubmit cost-alert and SessionStart session-pin hooks in
+#     ~/.claude/settings.json
 #   - the two resize_split keybinds in ~/.config/ghostty/config
 #   - any running panel/launcher/keyblock process
 #
@@ -30,10 +32,18 @@ BACKUP_DIR="$HOME/.config/claude-panel-setup/backups"
 ZSHRC_BEGIN="# --- ccusage split-panel autolaunch (installed by claude-panel-setup.sh) ---"
 ZSHRC_END="# --- end ccusage split-panel autolaunch ---"
 ALERT_CMD="~/.local/bin/claude-cost-alert-check.sh"
+SESSION_CMD="~/.local/bin/claude-panel-session-hook.sh"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GCL="$HOME/.local/bin/ghostty-claude-launcher"
+FAILED=0
 
 main() {
   mkdir -p "$BACKUP_DIR"
 
+  echo "== removing the usage-panel mod =="
+  remove_mod
+
+  echo
   echo "== 1. stopping any running panel/launcher processes =="
   stop_process '/ccusage-panel\.sh' "ccusage-panel.sh"
   stop_process '/ccusage-panel-collector' "ccusage-panel-collector"
@@ -50,12 +60,33 @@ main() {
   remove_ghostty_keybinds
 
   echo
-  echo "== 4. removing the cost-alert hook from settings.json =="
+  echo "== 4. removing the panel's hooks from settings.json =="
   remove_settings_hook
 
   echo
-  echo "rollback complete. Panel scripts remain in ~/.local/bin (inert, nothing left to invoke them)."
+  if (( FAILED )); then
+    echo "rollback incomplete: see the warnings above" >&2
+    exit 1
+  fi
+  echo "rollback complete. Panel scripts remain in ~/.local/bin."
+  echo "Claude Code sessions already open keep the sidebar until they are closed."
+  if grep -qsF 'claude-panel-launch.sh' "$GCL"; then
+    echo "$GCL still opens the panel; bash claude-panel-uninstall.sh reverts it."
+  fi
   echo "Re-install any time with: bash install-cost-panel.sh"
+}
+
+warn() {
+  echo "WARNING: $*" >&2
+  FAILED=1
+}
+
+remove_mod() {
+  local out
+  if ! out="$(zsh "$DIR/install-mod.sh" uninstall 2>&1)" || [[ "$out" == *WARNING:* ]]; then
+    warn "could not remove the usage-panel mod"
+  fi
+  [[ -z "$out" ]] || echo "$out"
 }
 
 stop_process() {
@@ -69,6 +100,10 @@ stop_process() {
 
 remove_zshrc_block() {
   if [[ -f "$ZSHRC" ]] && grep -qF "$ZSHRC_BEGIN" "$ZSHRC"; then
+    if ! grep -qxF "$ZSHRC_END" "$ZSHRC"; then
+      warn "$ZSHRC has the block but no end marker; left as-is"
+      return
+    fi
     cp "$ZSHRC" "$BACKUP_DIR/zshrc.$TS.bak"
     awk -v b="$ZSHRC_BEGIN" -v e="$ZSHRC_END" '
       $0==b {skip=1}
@@ -100,20 +135,29 @@ remove_settings_hook() {
     return
   fi
   if ! command -v jq >/dev/null 2>&1; then
-    echo "jq not found -- cannot safely edit $SETTINGS, skipping" >&2
+    warn "jq not found -- cannot safely edit $SETTINGS, skipping"
     return
   fi
-  if ! grep -qF "$ALERT_CMD" "$SETTINGS"; then
-    echo "no cost-alert hook present in $SETTINGS"
+  if ! grep -qF -e "$ALERT_CMD" -e "$SESSION_CMD" "$SETTINGS"; then
+    echo "no panel hooks present in $SETTINGS"
     return
   fi
   cp "$SETTINGS" "$BACKUP_DIR/settings.json.$TS.bak"
-  jq --arg cmd "$ALERT_CMD" '
-    .hooks //= {} |
-    .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) | map(select((.hooks // []) | any(.command == $cmd) | not))) |
-    if (.hooks.UserPromptSubmit | length) == 0 then del(.hooks.UserPromptSubmit) else . end
-  ' "$SETTINGS" > "$SETTINGS.tmp.$$" && mv "$SETTINGS.tmp.$$" "$SETTINGS"
-  echo "removed the cost-alert hook from $SETTINGS (backup: $BACKUP_DIR/settings.json.$TS.bak)"
+  local tmp="$SETTINGS.tmp.$$"
+  if jq --arg a "$ALERT_CMD" --arg s "$SESSION_CMD" '
+      def strip:
+        map(.hooks = [(.hooks // [])[] | select(.command != $a and .command != $s)])
+        | map(select((.hooks | length) > 0));
+      if (.hooks | type) == "object" then
+        .hooks |= (with_entries(.value |= strip) | with_entries(select((.value | length) > 0)))
+        | if (.hooks | length) == 0 then del(.hooks) else . end
+      else . end
+    ' "$SETTINGS" > "$tmp" && [[ -s "$tmp" ]] && cat "$tmp" > "$SETTINGS"; then
+    echo "removed the panel's hooks from $SETTINGS (backup: $BACKUP_DIR/settings.json.$TS.bak)"
+  else
+    warn "could not edit $SETTINGS (not valid JSON?); hooks NOT removed"
+  fi
+  rm -f "$tmp"
 }
 
 main "$@"

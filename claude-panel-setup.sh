@@ -49,7 +49,8 @@
 #                                           UserPromptSubmit
 #
 # Requirements: macOS + Ghostty (for the auto-split part, the panel script
-# itself works in any terminal), Node.js (for `ccusage`), jq, clang (Xcode
+# itself works in any terminal), bash 5 or later first on PATH, Node.js (for
+# `ccusage`), jq, clang (Xcode
 # Command Line Tools, for the keyboard-guard helper, optional, skipped with
 # a warning if missing), and Accessibility permission granted to
 # Ghostty/Terminal for the System Events automation, PLUS Accessibility +
@@ -72,6 +73,11 @@ set -uo pipefail
 
 BIN_DIR="$HOME/.local/bin"
 mkdir -p "$BIN_DIR"
+
+if ! env bash -c '(( BASH_VERSINFO[0] >= 5 ))' 2>/dev/null; then
+  echo "ERROR: the panel needs bash 5 or later first on PATH. Install it with: brew install bash" >&2
+  exit 1
+fi
 
 # ccusage is not optional: every figure outside the per-turn table comes from
 # it, and a panel without it still renders -- a frame of `ccusage ... failed
@@ -9145,7 +9151,7 @@ if [ "$success" -eq 1 ]; then
   log "done: succeeded on attempt $attempt/$max_attempts"
 else
   log "done: GAVE UP after $max_attempts attempts, panel did not launch"
-  log "done: troubleshooting: confirm cmd+opt+left / cmd+ctrl+right are not rebound in ~/.config/ghostty/config, confirm ~/.local/bin/ccusage-panel.sh is executable, try running it manually"
+  log "troubleshooting: confirm cmd+opt+left / cmd+ctrl+right are not rebound in ~/.config/ghostty/config, confirm ~/.local/bin/ccusage-panel.sh is executable, try running it manually"
 fi
 
 exit 0
@@ -9173,6 +9179,7 @@ grep -q 'TELEGRAM_BOT_TOKEN' "$HOME/Desktop/github/.creds" 2>/dev/null \
 [ -f "$PANEL_OPTIONS" ] || printf '%s\n' \
   "# claude-panel options -- true/false. Written by claude-panel-setup.sh." \
   > "$PANEL_OPTIONS"
+[ -s "$PANEL_OPTIONS" ] && [ -n "$(tail -c1 "$PANEL_OPTIONS")" ] && echo >> "$PANEL_OPTIONS"
 while IFS='|' read -r opt default comment; do
   grep -qE "^$opt=" "$PANEL_OPTIONS" && continue
   grep -qxF "# $opt: $comment" "$PANEL_OPTIONS" \
@@ -9342,6 +9349,7 @@ _ccusage_write_pins() { # $1 = session id
   [ -n "$t" ] && print -r -- "$1"$'\t'"$now" > "$dir/tty/.$t.$$" && mv -f "$dir/tty/.$t.$$" "$dir/tty/$t"
 }
 _ccusage_panel_autolaunch() {
+  unset CLAUDE_PANEL_PIN_SID
   [[ "$1" =~ '(^|[[:space:]])claude([[:space:]]|$)' ]] || return
 
   local pin_sid=""
@@ -9422,7 +9430,7 @@ if [ -f "$GCL" ] && grep -qF "$GCL_MARKER" "$GCL"; then
 elif [ -f "$GCL" ]; then
   echo "Patching ~/.local/bin/ghostty-claude-launcher (Finder Service launch path) ..."
   tmp=$(mktemp)
-  gcl_lines=$(wc -l < "$GCL")
+  gcl_lines=$(awk 'END { print NR }' "$GCL")
   # Keep a comment line directly above the final exec line attached to
   # it, splitting purely on "all but the last line" strands that
   # comment above the newly inserted block instead of above the command
@@ -9453,7 +9461,7 @@ elif [ -f "$GCL" ]; then
 PIN_SID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 [ -x "$HOME/.local/bin/claude-panel-launch.sh" ] && "$HOME/.local/bin/claude-panel-launch.sh" "$PIN_SID" &
 GCL_EOF
-  while IFS= read -r tail_line; do
+  while IFS= read -r tail_line || [ -n "$tail_line" ]; do
     case "$tail_line" in
       *'"$CLAUDE"'*)
         # Inject --session-id right after $CLAUDE so this pane's claude
@@ -9467,6 +9475,7 @@ GCL_EOF
   done < <(tail -n "$((gcl_lines - tail_start + 1))" "$GCL")
   grep -qF '"$CLAUDE" --session-id "$PIN_SID"' "$tmp" ||
     echo "  (warning: couldn't find a \$CLAUDE invocation to pin --session-id onto, panel will still fall back to guessing for this launch path)" >&2
+  cp -p "$GCL" "$GCL.bak-ccusage-$(date +%Y%m%d-%H%M%S)"
   mv "$tmp" "$GCL"
   chmod +x "$GCL"
 else
@@ -9926,7 +9935,7 @@ fetch_report() { # $1 = file, $2 = its key, $3 = jq filter, $4 = ccusage argumen
   fi
 }
 fetch_sessions() {
-  fetch_report "$cache_file" .session '{session: (.sessions // .session // [])}' "$cache_args"
+  fetch_report "$cache_file" .session '{session: [(.sessions // .session // [])[] | .period = (.sessionId // .period)]}' "$cache_args"
 }
 fetch_daily() {
   fetch_report "$daily_file" .daily '{daily: (.daily // .dailies // [])}' "$daily_args"
@@ -10252,7 +10261,7 @@ last_launch_line=""
 launch_failed=0
 if [ -f "$LAUNCH_LOG" ]; then
   last_launch_line=$(grep "done:" "$LAUNCH_LOG" | tail -1)
-  [[ "$last_launch_line" == *"GAVE UP"* ]] && launch_failed=1
+  [[ "$last_launch_line" == *"GAVE UP"* || "$last_launch_line" == *"split-window FAILED"* ]] && launch_failed=1
 fi
 
 prev_tier="normal"
@@ -10594,7 +10603,7 @@ PYEOF
 # bot token.
 if [ "$tg_state" = "ready" ] && [ -s "$tg_body_file" ]; then
   (
-    if ! curl -s --max-time 20 \
+    if ! curl -sf --max-time 20 \
         -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
         --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
         --data-urlencode "text@${tg_body_file}" \
@@ -10625,12 +10634,16 @@ if [ -f "$CLAUDE_SETTINGS" ]; then
     echo "~/.claude/settings.json already has the cost-alert hook, leaving as-is."
   else
     tmp=$(mktemp)
-    jq --arg cmd "$ALERT_CMD" '
+    if jq --arg cmd "$ALERT_CMD" '
       .hooks //= {} |
       .hooks.UserPromptSubmit //= [] |
       .hooks.UserPromptSubmit += [{"hooks": [{"type": "command", "command": $cmd, "timeout": 5}]}]
-    ' "$CLAUDE_SETTINGS" > "$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
-    echo "Added the cost-alert hook to ~/.claude/settings.json (UserPromptSubmit)."
+    ' "$CLAUDE_SETTINGS" > "$tmp" && [ -s "$tmp" ]; then
+      cat "$tmp" > "$CLAUDE_SETTINGS" && echo "Added the cost-alert hook to ~/.claude/settings.json (UserPromptSubmit)."
+    else
+      echo "WARNING: could not edit ~/.claude/settings.json (not valid JSON?); hook NOT added" >&2
+    fi
+    rm -f "$tmp"
   fi
 else
   echo "No ~/.claude/settings.json found, skipping the cost-alert hook."
@@ -10643,9 +10656,13 @@ STATUSLINE_CMD="~/.local/bin/claude-statusline.sh"
 if [ -f "$CLAUDE_SETTINGS" ]; then
   if jq -e '(.statusLine.command // "") | test("^\\s*(npx -y |bunx )?ccusage(@[^ ]*)? statusline")' "$CLAUDE_SETTINGS" >/dev/null 2>&1; then
     tmp=$(mktemp)
-    jq --arg cmd "$STATUSLINE_CMD" '.statusLine = {"type": "command", "command": $cmd, "padding": (.statusLine.padding // 0)}' \
-      "$CLAUDE_SETTINGS" > "$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
-    echo "Status line moved from ccusage statusline to $STATUSLINE_CMD (no corpus scan per session)."
+    if jq --arg cmd "$STATUSLINE_CMD" '.statusLine = {"type": "command", "command": $cmd, "padding": (.statusLine.padding // 0)}' \
+      "$CLAUDE_SETTINGS" > "$tmp" && [ -s "$tmp" ]; then
+      cat "$tmp" > "$CLAUDE_SETTINGS" && echo "Status line moved from ccusage statusline to $STATUSLINE_CMD (no corpus scan per session)."
+    else
+      echo "WARNING: could not edit ~/.claude/settings.json; status line NOT moved" >&2
+    fi
+    rm -f "$tmp"
   fi
 fi
 
@@ -10660,12 +10677,16 @@ if [ -f "$CLAUDE_SETTINGS" ]; then
     # No matcher: every SessionStart source (startup, resume, clear, compact)
     # is equally "the session in this pane is now X", which is the whole
     # question the panel is trying to answer.
-    jq --arg cmd "$SESSION_HOOK_CMD" '
+    if jq --arg cmd "$SESSION_HOOK_CMD" '
       .hooks //= {} |
       .hooks.SessionStart //= [] |
       .hooks.SessionStart += [{"hooks": [{"type": "command", "command": $cmd, "timeout": 5}]}]
-    ' "$CLAUDE_SETTINGS" > "$tmp" && mv "$tmp" "$CLAUDE_SETTINGS"
-    echo "Added the session-pin hook to ~/.claude/settings.json (SessionStart)."
+    ' "$CLAUDE_SETTINGS" > "$tmp" && [ -s "$tmp" ]; then
+      cat "$tmp" > "$CLAUDE_SETTINGS" && echo "Added the session-pin hook to ~/.claude/settings.json (SessionStart)."
+    else
+      echo "WARNING: could not edit ~/.claude/settings.json (not valid JSON?); hook NOT added" >&2
+    fi
+    rm -f "$tmp"
   fi
 else
   echo "No ~/.claude/settings.json found, skipping the session-pin hook."
