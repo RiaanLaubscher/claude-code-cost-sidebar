@@ -1,11 +1,8 @@
-import { execFile, execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { emitKeypressEvents } from 'node:readline'
 import { stdin, stdout, env } from 'node:process'
-import { promisify } from 'node:util'
-import { locksOf, PC_ARGS, PC_CONFIG, PC_URL, pcHost, pcStatus } from '../mods/usage-panel/hooks/register.js'
 import { report, scan } from './usage.mjs'
 import { render } from './terminal.mjs'
 
@@ -30,29 +27,6 @@ function launch([pid, ...argv]) {
   }
 }
 
-const rlock = join(homedir(), '.local/bin/rlock')
-
-function readLocks() {
-  try {
-    return locksOf(execFileSync(rlock, ['status', '-json'], {
-      encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'],
-    }))
-  } catch { return null }
-}
-
-function readPcHost() {
-  try { return pcHost(readFileSync(join(homedir(), PC_CONFIG), 'utf8')) } catch { return '' }
-}
-
-async function readPc(host, timeout) {
-  const at = Date.now() / 1000
-  return { at, ...await pcStatus(host, async () => {
-    const r = await fetch(PC_URL, { signal: AbortSignal.timeout(timeout) })
-    if (!r.ok) throw new Error('HTTP ' + r.status)
-    return r.text()
-  }, async () => (await promisify(execFile)(rlock, PC_ARGS, { timeout })).stdout) }
-}
-
 async function watch(target) {
   const cache = new Map()
   const interactive = mode !== '--once' && !!stdout.isTTY && !!stdin.isTTY
@@ -60,9 +34,6 @@ async function watch(target) {
   let choices = []
   let offset = 0
   let lines = []
-  let locks
-  let pc = null
-  let pcReading = false
   let snapshot
 
   function paint() {
@@ -71,7 +42,7 @@ async function watch(target) {
     const s = snapshot.sessions.find(x => x.sid === sid)
     if (width < 38) lines = ['Widen to 38 columns.']
     else if (!s) lines = ['◆ Codex · API estimates', '', sid ? 'Session not found' : 'Waiting for a Codex CLI session…']
-    else lines = render(report(snapshot.sessions, s, Date.now() / 1000, width), width, locks, interactive && !env.NO_COLOR, pc)
+    else lines = render(report(snapshot.sessions, s, Date.now() / 1000, width), width, interactive && !env.NO_COLOR)
     if (snapshot.errors) lines.unshift('Skipped unreadable data: ' + snapshot.errors)
     if (!interactive) {
       console.log(lines.join('\n'))
@@ -97,21 +68,7 @@ async function watch(target) {
       const eligible = choices.filter(x => !target.since || (target.resume ? x.mtime : x.started * 1000) >= target.since)
       sid = (eligible.find(x => x.cwd === target.cwd) || (!target.pid || target.resume || target.worktree ? eligible[0] : null))?.sid
     }
-    locks = readLocks()
-    if (interactive) pollPc()
     paint()
-  }
-
-  async function pollPc() {
-    const host = locks ? readPcHost() : ''
-    if (!host) { pc = null; return }
-    if (pc?.host !== host) pc = { host, at: 0, offline: false, locks: [] }
-    if (pcReading) return
-    pcReading = true
-    try {
-      pc = await readPc(host, 8000)
-      paint()
-    } finally { pcReading = false }
   }
 
   if (interactive) {
@@ -140,9 +97,6 @@ async function watch(target) {
     })
     stdout.on('resize', paint)
     setInterval(refresh, 5000)
-  } else {
-    const host = readLocks() ? readPcHost() : ''
-    if (host) pc = await readPc(host, 3000)
   }
   refresh()
 }
