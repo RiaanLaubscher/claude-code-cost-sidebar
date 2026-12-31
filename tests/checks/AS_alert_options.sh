@@ -16,7 +16,7 @@ check_AS_alert_options() {
   mkdir -p "$(dirname "$opts")"
 
   # $20.00 against sessions averaging $8.20: 2.4x, RED (see check AB).
-  printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6},{"period":"SID-AS","totalCost":20.00}]}' \
+  printf '%s\n' '{"sessions":[{"sessionId":"S1","totalCost":8.0},{"sessionId":"S2","totalCost":8.0},{"sessionId":"S3","totalCost":8.6},{"sessionId":"SID-AS","totalCost":20.00}]}' \
     > "$CCUSAGE_FIXTURE_DIR/session.json"
   bash "$hook" --refresh </dev/null
   run() { # $1 = session id suffix; a fresh id so throttling never answers
@@ -47,6 +47,17 @@ check_AS_alert_options() {
   msg=$(jq -r '.systemMessage // empty' <<<"$out" 2>/dev/null)
   assert_contains "alerts off: the launch failure still fires" "DIDN'T LAUNCH" "$msg"
   assert_not_contains "alerts off: no cost alert beside it" "COST ALERT" "$msg"
+
+  local setup="$HERE/../claude-panel-setup.sh" verdict
+  verdict=$(awk '/^if \[ "\$success" -eq 1 \]; then$/{on=1} on{print} on && /^fi$/{exit}' "$setup")
+  assert_contains "the launcher's verdict lines found" "GAVE UP" "$verdict"
+  success=0 attempt=3 max_attempts=3 bash -c 'log() { printf "2026-01-02 00:00:00 %s\n" "$1"; }; eval "$0"' "$verdict" \
+    > "$HOME/.cache/claude-panel-launch.log"
+  assert_contains "the launcher's own give-up lines raise the alert" "DIDN'T LAUNCH" "$(run)"
+  printf '2026-01-03 00:00:00 done: tmux split-window FAILED\n' > "$HOME/.cache/claude-panel-launch.log"
+  assert_contains "a failed tmux split raises it too" "DIDN'T LAUNCH" "$(run)"
+  printf '2026-01-04 00:00:00 abort: not running inside Ghostty\n' > "$HOME/.cache/claude-panel-launch.log"
+  assert_eq "another terminal is not a launch failure" "" "$(run)"
   rm -f "$HOME/.cache/claude-panel-launch.log"
 
   # Setup's options block writes each key and each comment exactly once:
@@ -83,4 +94,10 @@ check_AS_alert_options() {
   bash -c "$block"
   once "old file topped up" "$opts"
   assert_eq "old file: user's value kept" "1" "$(grep -c '^CLAUDE_PANEL_REMOTE_CONTROL=true$' "$opts")"
+
+  printf '# mine\nCLAUDE_PANEL_BYPASS_PERMISSIONS=false' > "$opts"
+  bash -c "$block"
+  once "file with no final newline" "$opts"
+  assert_eq "the last value is not joined to a new comment" "1" \
+    "$(grep -c '^CLAUDE_PANEL_BYPASS_PERMISSIONS=false$' "$opts")"
 }

@@ -14,7 +14,7 @@ check_AC_alert_phone_push() {
     return
   fi
 
-  printf '%s\n' '{"sessions":[{"period":"S1","totalCost":8.0},{"period":"S2","totalCost":8.0},{"period":"S3","totalCost":8.6},{"period":"SID-AC","totalCost":42.13}]}' \
+  printf '%s\n' '{"sessions":[{"sessionId":"S1","totalCost":8.0},{"sessionId":"S2","totalCost":8.0},{"sessionId":"S3","totalCost":8.6},{"sessionId":"SID-AC","totalCost":42.13}]}' \
     > "$CCUSAGE_FIXTURE_DIR/session.json"
   local payload='{"session_id":"SID-AC","cwd":"/Users/x/Desktop/github/claudecode-cost-usage-panel"}'
 
@@ -127,4 +127,20 @@ STUB
     "$(wc -c < "$CURL_CAPTURE" | tr -d ' ')"
 
   unset CURL_CAPTURE
+
+  cat > "$bin/curl" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do
+  case "$a" in --fail|--fail-with-body) exit 22 ;; --*) ;; -*f*) exit 22 ;; esac
+done
+exit 0
+STUB
+  local tg_log="$HOME/.cache/claude-cost-alert-telegram.log"
+  rm -f "$HOME/.cache/claude-cost-alert-state/SID-AC.json" "$tg_log"
+  PATH="$bin:$PATH" TERM_PROGRAM=ghostty bash "$hook" <<<"$payload" >/dev/null
+  waited=0
+  while [ ! -s "$tg_log" ] && [ "$waited" -lt 30 ]; do
+    sleep 0.1; waited=$(( waited + 1 ))
+  done
+  assert_contains "a send Telegram refuses is logged" "send failed (session SID-AC)" "$(cat "$tg_log" 2>/dev/null)"
 }

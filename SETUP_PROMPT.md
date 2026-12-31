@@ -2,7 +2,8 @@ Set up the Claude Code Cost Sidebar on this Mac from
 https://github.com/RiaanLaubscher/claude-code-cost-sidebar
 
 1. Read the README's Requirements and Install sections first.
-2. Check that I have Claude Code 2.1.287 or later (claude --version), git, jq, Node.js and Python 3.
+2. Check that I have Claude Code 2.1.287 or later (claude --version), bash 5 or later first on PATH
+   (bash --version), git, jq, Node.js and Python 3.
    If one is missing, tell me the command to install it and ask before running it.
 3. Clone the repository to ~/claude-code-cost-sidebar (git pull --ff-only if it is already there)
    and run: bash ~/claude-code-cost-sidebar/claude-panel-setup.sh

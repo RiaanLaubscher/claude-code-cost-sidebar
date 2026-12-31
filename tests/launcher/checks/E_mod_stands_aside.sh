@@ -20,6 +20,27 @@ check_E_mod_stands_aside() {
   printf 'CLAUDE_PANEL_SPLIT=false\n' > "$HOME/.config/claude-panel/options"
   split_stands_aside && _pass || _fail "false leaves the mod in charge" "stands aside" "opens"
 
+  rm -f "$HOME/.config/claude-panel/options"
+  local stub="$sbx/claude" marker="$HOME/.config/claude-panel/mod-installed" mode
+  cat > "$stub" <<'STUB'
+#!/bin/bash
+case "$*" in
+  --version) echo "999.0.0 (Claude Code)" ;;
+  "plugin list --json") echo '[{"id":"usage-panel@ccusage-panel","installPath":"/nonexistent"}]' ;;
+  "plugin marketplace list --json") [ "$STUB_MODE" = moved ] && echo '[{"name":"ccusage-panel","path":"/elsewhere"}]' || echo '[]' ;;
+  "plugin marketplace list") [ "$STUB_MODE" = moved ] || echo "  ❯ ccusage-panel" ;;
+  "plugin marketplace add "*) [ "$STUB_MODE" != moved ] ;;
+  "plugin install "*) exit 1 ;;
+esac
+STUB
+  chmod +x "$stub"
+  for mode in install moved; do
+    touch "$marker"
+    CLAUDE_BIN="$stub" STUB_MODE="$mode" zsh "$HERE/../../install-mod.sh" install >/dev/null 2>&1
+    assert_eq "a failed update ($mode) exits 0" "0" "$?"
+    split_stands_aside && _fail "a failed update ($mode) brings the split back" "opens" "stands aside" || _pass
+  done
+
   HOME="$real_home"
   rm -rf "$sbx"
 }

@@ -37,5 +37,17 @@ check_AV_restart_repin() {
   run "caffeinate -i claude"
   assert_ne "a prefixed claude still re-pins" "$sid2" "$(cut -f1 "$pins/tty/ttyAV1")"
   assert_eq "no second panel is launched" "0" "$(grep -c 'claude-panel-launch' "$HOME/.cache/claude-panel-launch.log" 2>/dev/null || true)"
+
+  mkdir -p "$SBX/stub"
+  printf '#!/bin/bash\necho "$*"\n' > "$SBX/stub/claude"; chmod +x "$SBX/stub/claude"
+  later() { # $1 = a command that pins but never reaches the wrapper, $2.. = the next claude's arguments
+    local first="$1"; shift
+    ( cd "$SBX/work" && PATH="$SBX/stub:$PATH" CCUSAGE_PANE_TTY=ttyAV1 CCUSAGE_PANEL_LAUNCHED=1 \
+        zsh -f -c 'source "$1"; _ccusage_panel_autolaunch "$2"; shift 2; _ccusage_panel_autolaunch "claude $*"; claude "$@"' \
+        _ "$SBX/zblock" "$first" "$@" ) 2>&1
+  }
+  assert_eq "--resume is not given an earlier command's id" "--resume" "$(later "caffeinate -d claude" --resume)"
+  assert_eq "nor is -c" "-c" "$(later "which claude" -c)"
+  assert_contains "a plain claude still gets one" "--session-id " "$(later "caffeinate -d claude")"
 }
 is_uuid_like() { [[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && echo 1 || echo 0; }

@@ -21,7 +21,7 @@ if [ -d "$D/.git" ]; then git -C "$D" pull --ff-only; else git clone https://git
   && bash "$D/claude-panel-setup.sh"
 ```
 
-Then start a new Claude Code session and the sidebar opens by itself. It needs Claude Code 2.1.287 or later, `git`, `jq` and Node.js ([Requirements](#requirements)). Keep the `~/claude-code-cost-sidebar` folder: the sidebar is installed from it. Pasting the same lines again updates it.
+Then start a new Claude Code session and the sidebar opens by itself. It needs Claude Code 2.1.287 or later, bash 5 or later (`brew install bash`), `git`, `jq` and Node.js ([Requirements](#requirements)). Keep the `~/claude-code-cost-sidebar` folder: the sidebar is installed from it. Pasting the same lines again updates it.
 
 **Uninstall.** One paste removes everything setup installed, then the folder:
 
@@ -480,6 +480,7 @@ The installer lays down a **panel script** (the thing that renders live stats in
 
 - Claude Code 2.1.287 or later for the sidebar (any terminal). Older versions get the split instead.
 - macOS + [Ghostty](https://ghostty.org/) for the auto-split part, unless you run inside tmux, in which case tmux's own split is used instead and Ghostty isn't required. The panel script itself works in any terminal if you just run it manually.
+- Bash 5 or later first on `PATH` (`brew install bash`); setup stops without it
 - `jq`
 - Node.js (for [`ccusage`](https://github.com/ryoppippi/ccusage), which setup installs with `npm install -g ccusage` when it is missing, and stops if it cannot) and Python 3
 - Accessibility permission granted to Ghostty (macOS will prompt the first time the launcher tries to drive it via System Events), not needed for the tmux path
@@ -665,7 +666,7 @@ bash claude-panel-uninstall.sh --dry-run   # list what would change
 bash claude-panel-uninstall.sh             # remove it
 ```
 
-It removes exactly what `claude-panel-setup.sh` installed: the usage-panel mod, the scripts and helpers in `~/.local/bin`, the autolaunch block in `~/.zshrc`, the panel's two hooks in `~/.claude/settings.json`, its patch to `~/.local/bin/ghostty-claude-launcher`, `~/.config/claude-panel` and the panel's caches and logs. Everything else in those files is left as it was, and each edited file is backed up beside itself first (`*.bak-ccusage-uninstall-<time>`). A block or launcher that has been hand-edited is left alone with a warning. The Ghostty `resize_split` keybinds stay (they are harmless and may predate the panel).
+It removes exactly what `claude-panel-setup.sh` installed: the usage-panel mod, the scripts and helpers in `~/.local/bin`, the autolaunch block in `~/.zshrc`, the panel's two hooks and status line in `~/.claude/settings.json`, its patch to `~/.local/bin/ghostty-claude-launcher`, `~/.config/claude-panel` and the panel's caches and logs. Everything else in those files is left as it was, and each edited file is backed up beside itself first (`*.bak-ccusage-uninstall-<time>`). A block or launcher that has been hand-edited is left alone with a warning. The Ghostty `resize_split` keybinds stay (they are harmless and may predate the panel).
 
 - **Remote Control:** the launcher's `--remote-control` option belongs to the panel's patch, so uninstalling removes it. Add `--remote-control` to the launcher yourself if you still want it.
 - Panels already open keep running until their split is closed.
